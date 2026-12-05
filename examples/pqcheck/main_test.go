@@ -37,7 +37,7 @@ func TestReport(t *testing.T) {
 			}
 
 			var out strings.Builder
-			if got := report(&out, "Key", info); got != test.state {
+			if got := report(&out, "Key", info, nil); got != test.state {
 				t.Errorf("state = %v, want %v", got, test.state)
 			}
 			if !strings.Contains(out.String(), test.want) {

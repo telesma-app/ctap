@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"iter"
@@ -13,12 +14,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/telesma-app/ctap/authenticator"
 	"github.com/telesma-app/ctap/backend"
 	directhid "github.com/telesma-app/ctap/backend/hid"
 	"github.com/telesma-app/ctap/backend/hidproxy"
 	ctappcsc "github.com/telesma-app/ctap/backend/pcsc"
+	"github.com/telesma-app/ctap/client"
 	"github.com/telesma-app/ctap/cose"
+	"github.com/telesma-app/ctap/options"
 	"github.com/telesma-app/ctap/protocol"
 	"github.com/telesma-app/ctap/transport"
 	"github.com/telesma-app/ctap/transport/iso7816"
@@ -248,8 +250,13 @@ func main() {
 		useColor = os.Getenv("NO_COLOR") == ""
 	}
 
+	probing := flag.Bool("probe", false,
+		"also look for algorithms the key supports but does not advertise, by asking it\n"+
+			"to start creating a credential with each one; the key may blink, do not touch it")
+	flag.Parse()
+
 	fmt.Println()
-	found, worst := run(context.Background(), os.Stdout)
+	found, worst := run(context.Background(), os.Stdout, *probing)
 
 	fmt.Println(paint(styleBold, "📖 Why this matters"))
 	fmt.Println("   NSA advisory on moving to post-quantum cryptography:")
@@ -264,7 +271,7 @@ func main() {
 
 // run reports every reachable key and returns how many were examined and the
 // worst verdict among them.
-func run(ctx context.Context, out io.Writer) (found int, worst state) {
+func run(ctx context.Context, out io.Writer, probing bool) (found int, worst state) {
 	worst = stateGood
 	var usbNames []string
 	sources := []struct {
@@ -301,21 +308,14 @@ func run(ctx context.Context, out io.Writer) (found int, worst state) {
 				continue
 			}
 
-			device, err := authenticator.New(ctx, deviceTransport)
-			if err != nil {
-				_ = deviceTransport.Close()
-				skip(source.name, err)
-				continue
-			}
-			info, err := device.GetInfo(ctx)
-			_ = device.Close()
+			info, probed, err := examine(ctx, deviceTransport, probing)
 			if err != nil {
 				skip(source.name, err)
 				continue
 			}
 
 			found++
-			worst = min(worst, report(out, fmt.Sprintf("Key #%d · %s", found, source.name), info))
+			worst = min(worst, report(out, fmt.Sprintf("Key #%d · %s", found, source.name), info, probed))
 		}
 	}
 
@@ -340,9 +340,41 @@ func run(ctx context.Context, out io.Writer) (found int, worst state) {
 	return found, worst
 }
 
-// report prints the verdict for one key and returns it.
-func report(out io.Writer, title string, info protocol.AuthenticatorGetInfoResponse) state {
+// examine reads what the key advertises and, when asked, probes it for more.
+// It closes the transport.
+func examine(
+	ctx context.Context,
+	device transport.Device,
+	probing bool,
+) (protocol.AuthenticatorGetInfoResponse, *probeResult, error) {
+	ctap, err := client.NewClient(options.WithTransport(device))
+	if err != nil {
+		return protocol.AuthenticatorGetInfoResponse{}, nil, errors.Join(err, device.Close())
+	}
+
+	info, err := ctap.GetInfo(ctx)
+	if err != nil {
+		return info, nil, errors.Join(err, device.Close())
+	}
+
+	var probed *probeResult
+	if probing {
+		probed = new(probe(ctx, ctap, info))
+	}
+
+	return info, probed, device.Close()
+}
+
+// report prints the verdict for one key and returns it. Algorithms found only
+// by probing count towards the verdict and are marked as hidden.
+func report(out io.Writer, title string, info protocol.AuthenticatorGetInfoResponse, probed *probeResult) state {
 	byClass := map[class][]string{}
+	if probed != nil {
+		for _, algorithm := range probed.hidden {
+			known := algorithms[algorithm]
+			byClass[known.class] = append(byClass[known.class], known.name+" (hidden)")
+		}
+	}
 	for _, parameters := range info.Algorithms {
 		known, found := algorithms[parameters.Algorithm]
 		if !found {
@@ -357,7 +389,7 @@ func report(out io.Writer, title string, info protocol.AuthenticatorGetInfoRespo
 		result = verdictGood
 	case len(byClass[classStronger]) > 0:
 		result = verdictTolerable
-	case len(info.Algorithms) == 0:
+	case len(info.Algorithms) == 0 && len(byClass) == 0:
 		result = verdictSilent
 	}
 
@@ -382,10 +414,28 @@ func report(out io.Writer, title string, info protocol.AuthenticatorGetInfoRespo
 	if names := byClass[classUnknown]; len(names) > 0 {
 		line("%s", tier("Not recognized", names, styleDim))
 	}
+	if probed != nil {
+		line("")
+		line("%s", probeSummary(*probed))
+	}
 	fmt.Fprintln(out, paint(styleDim, "╰─"))
 	fmt.Fprintln(out)
 
 	return result.state
+}
+
+// probeSummary renders the outcome of probing for unadvertised algorithms.
+func probeSummary(probed probeResult) string {
+	switch {
+	case len(probed.hidden) > 0 && probed.inconclusive:
+		return fmt.Sprintf("🔍 Probe: %d hidden algorithm(s) found; some answers were unclear.", len(probed.hidden))
+	case len(probed.hidden) > 0:
+		return fmt.Sprintf("🔍 Probe: %d hidden algorithm(s) found.", len(probed.hidden))
+	case probed.inconclusive:
+		return paint(styleDim, "🔍 Probe: inconclusive, this key does not answer in a way that can be probed.")
+	default:
+		return paint(styleDim, "🔍 Probe: nothing beyond what the key advertises.")
+	}
 }
 
 // tier renders one row of the algorithm checklist.
