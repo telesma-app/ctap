@@ -30,11 +30,19 @@ import (
 
 const advisoryURL = "https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/"
 
-// Post-quantum signature algorithms from the IANA COSE Algorithms registry.
+// Signature algorithms from the IANA COSE Algorithms registry (as updated on
+// 2026-11-13) that the library does not define.
 const (
-	algorithmMLDSA44 cose.Algorithm = -48
-	algorithmMLDSA65 cose.Algorithm = -49
-	algorithmMLDSA87 cose.Algorithm = -50
+	algorithmHSSLMS    cose.Algorithm = -46
+	algorithmMLDSA44   cose.Algorithm = -48
+	algorithmMLDSA65   cose.Algorithm = -49
+	algorithmMLDSA87   cose.Algorithm = -50
+	algorithmEd448     cose.Algorithm = -53
+	algorithmWalnutDSA cose.Algorithm = -260
+	algorithmESB256    cose.Algorithm = -265
+	algorithmESB320    cose.Algorithm = -266
+	algorithmESB384    cose.Algorithm = -267
+	algorithmESB512    cose.Algorithm = -268
 )
 
 // state is the overall verdict for one key, ordered from worst to best.
@@ -73,6 +81,12 @@ var algorithms = map[cose.Algorithm]algorithmInfo{
 	cose.AlgorithmESP512: {"ESP512 (ECDSA P-521)", classStronger},
 
 	cose.AlgorithmES256K: {"ES256K (ECDSA secp256k1)", classOther},
+	algorithmEd448:       {"Ed448", classOther},
+	algorithmESB256:      {"ESB256 (ECDSA brainpoolP256r1)", classOther},
+	algorithmESB320:      {"ESB320 (ECDSA brainpoolP320r1)", classOther},
+	algorithmESB384:      {"ESB384 (ECDSA brainpoolP384r1)", classOther},
+	algorithmESB512:      {"ESB512 (ECDSA brainpoolP512r1)", classOther},
+	algorithmWalnutDSA:   {"WalnutDSA", classOther},
 	cose.AlgorithmRS256:  {"RS256 (RSA)", classOther},
 	cose.AlgorithmRS384:  {"RS384 (RSA)", classOther},
 	cose.AlgorithmRS512:  {"RS512 (RSA)", classOther},
@@ -84,6 +98,7 @@ var algorithms = map[cose.Algorithm]algorithmInfo{
 	algorithmMLDSA44: {"ML-DSA-44", classPostQuantum},
 	algorithmMLDSA65: {"ML-DSA-65", classPostQuantum},
 	algorithmMLDSA87: {"ML-DSA-87", classPostQuantum},
+	algorithmHSSLMS:  {"HSS-LMS", classPostQuantum},
 }
 
 // useColor enables ANSI colors; it is set when stdout is a terminal and

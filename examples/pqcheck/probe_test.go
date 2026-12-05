@@ -56,8 +56,8 @@ func TestProbeCandidates(t *testing.T) {
 	if len(candidates) != len(algorithms)-1 {
 		t.Errorf("got %d candidates, want %d", len(candidates), len(algorithms)-1)
 	}
-	if candidates[0] != algorithmMLDSA44 {
-		t.Errorf("first candidate = %d, want post-quantum %d", candidates[0], algorithmMLDSA44)
+	if algorithms[candidates[0]].class != classPostQuantum {
+		t.Errorf("first candidate = %d, want a post-quantum algorithm", candidates[0])
 	}
 	for _, candidate := range candidates {
 		if candidate == cose.AlgorithmES256 {
