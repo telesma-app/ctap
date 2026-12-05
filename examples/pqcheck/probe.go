@@ -21,10 +21,14 @@ import (
 // the timeout expires.
 const probeTimeout = 700 * time.Millisecond
 
-// algorithmControl is a private-use COSE value no key implements. A key that
-// does not reject it with UNSUPPORTED_ALGORITHM checks something else first,
-// which makes every other probe answer meaningless.
-const algorithmControl cose.Algorithm = -70001
+// algorithmControl is a COSE value no key implements. A key that does not
+// reject it with UNSUPPORTED_ALGORITHM checks something else first, which
+// makes every other probe answer meaningless.
+//
+// It is the unassigned value next to the private-use range rather than one
+// inside it: private-use values need a four-byte CBOR integer, which YubiKeys
+// refuse to parse and answer with CBOR_UNEXPECTED_TYPE.
+const algorithmControl cose.Algorithm = -65536
 
 type probeOutcome int
 
