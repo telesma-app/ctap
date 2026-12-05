@@ -3,7 +3,7 @@ module github.com/telesma-app/ctap/examples/pqcheck
 go 1.27.3
 
 require (
-	github.com/telesma-app/ctap v0.53.1
+	github.com/telesma-app/ctap v0.53.3
 	github.com/telesma-app/pcsc v0.10.2
 )
 
