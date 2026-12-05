@@ -16,8 +16,9 @@ import (
 	"github.com/telesma-app/ctap/transport"
 )
 
-// probeTimeout bounds one probe. A key that supports the algorithm may start
-// waiting for a touch; the request is cancelled when the timeout expires.
+// probeTimeout bounds one probe. A key that accepts the algorithm and has no
+// PIN to ask for starts waiting for a touch; the request is cancelled when
+// the timeout expires.
 const probeTimeout = 700 * time.Millisecond
 
 // algorithmControl is a private-use COSE value no key implements. A key that
@@ -36,6 +37,7 @@ const (
 // probeResult is what probing one key found beyond its advertised list.
 type probeResult struct {
 	hidden       []cose.Algorithm // supported but not advertised
+	unclear      []cose.Algorithm // no answer that settles it either way
 	inconclusive bool             // the key cannot be probed this way
 }
 
@@ -51,7 +53,6 @@ var acceptedStatuses = []transport.StatusCode{
 	transport.CTAP2_ERR_UV_INVALID,
 	transport.CTAP2_ERR_UP_REQUIRED,
 	transport.CTAP2_ERR_OPERATION_DENIED,
-	transport.CTAP2_ERR_KEEPALIVE_CANCEL,
 	transport.CTAP2_ERR_USER_ACTION_TIMEOUT,
 	transport.CTAP2_ERR_ACTION_TIMEOUT,
 }
@@ -75,11 +76,10 @@ func classifyProbe(err error) probeOutcome {
 		}
 	}
 
-	// The key was still waiting for a touch when the probe gave up.
-	if errors.Is(err, context.DeadlineExceeded) {
-		return probeSupported
-	}
-
+	// A probe that ran out of time proves nothing. The key may have been
+	// waiting for a touch, which would mean it accepted the algorithm, but
+	// the transport reports a key kept busy by another program the same way
+	// and does not expose the keepalive status that would tell them apart.
 	return probeUnknown
 }
 
@@ -123,7 +123,7 @@ func probe(ctx context.Context, ctap *client.Client, info protocol.Authenticator
 		case probeSupported:
 			result.hidden = append(result.hidden, algorithm)
 		case probeUnknown:
-			result.inconclusive = true
+			result.unclear = append(result.unclear, algorithm)
 		case probeUnsupported:
 		}
 	}

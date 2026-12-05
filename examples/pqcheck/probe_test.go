@@ -28,8 +28,9 @@ func TestClassifyProbe(t *testing.T) {
 		{"credential created", nil, probeSupported},
 		{"rejected", status(transport.CTAP2_ERR_UNSUPPORTED_ALGORITHM), probeUnsupported},
 		{"pin required", status(transport.CTAP2_ERR_PUAT_REQUIRED), probeSupported},
-		{"cancelled while waiting for touch", status(transport.CTAP2_ERR_KEEPALIVE_CANCEL), probeSupported},
-		{"timed out waiting for touch", context.DeadlineExceeded, probeSupported},
+		{"cancelled", status(transport.CTAP2_ERR_KEEPALIVE_CANCEL), probeUnknown},
+		{"timed out", context.DeadlineExceeded, probeUnknown},
+		{"timed out on a busy channel", fmt.Errorf("retry: %w", context.DeadlineExceeded), probeUnknown},
 		{"malformed request", status(transport.CTAP2_ERR_INVALID_CBOR), probeUnknown},
 		{"transport failure", errors.New("read failed"), probeUnknown},
 	}
@@ -82,6 +83,7 @@ func TestReportCountsHiddenAlgorithms(t *testing.T) {
 		{"hidden post-quantum", probeResult{hidden: []cose.Algorithm{algorithmMLDSA65}}, stateGood, "ML-DSA-65 (hidden)"},
 		{"hidden p384", probeResult{hidden: []cose.Algorithm{cose.AlgorithmES384}}, stateTolerable, "1 hidden algorithm(s) found."},
 		{"nothing hidden", probeResult{}, stateBad, "nothing beyond"},
+		{"unclear is not support", probeResult{unclear: []cose.Algorithm{algorithmMLDSA65}}, stateBad, "No clear answer for ML-DSA-65"},
 		{"cannot be probed", probeResult{inconclusive: true}, stateBad, "inconclusive"},
 	}
 

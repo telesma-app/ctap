@@ -154,33 +154,38 @@ var (
 	}
 )
 
-// enumerateUSB opens FIDO HID keys and remembers their USB product names, so
-// that the same key is not reported again through its smart card interface.
-func enumerateUSB(usbNames *[]string) backend.Enumerator {
-	return func(ctx context.Context) iter.Seq2[transport.Device, error] {
-		return func(yield func(transport.Device, error) bool) {
-			for info, err := range directhid.Devices(ctx) {
-				if err != nil {
-					if !yield(nil, err) {
-						return
-					}
-					continue
-				}
+// usbKey is a FIDO HID transport together with its USB product name.
+type usbKey struct {
+	transport.Device
 
-				if product := info.ProductStr.Value; product != nil && *product != "" {
-					*usbNames = append(*usbNames, *product)
-				}
+	product string
+}
 
-				device, err := directhid.Open(ctx, info.Path)
-				if err != nil {
-					if !yield(nil, err) {
-						return
-					}
-					continue
-				}
-				if !yield(device, nil) {
+// enumerateUSB opens FIDO HID keys, keeping the USB product name of each.
+func enumerateUSB(ctx context.Context) iter.Seq2[transport.Device, error] {
+	return func(yield func(transport.Device, error) bool) {
+		for info, err := range directhid.Devices(ctx) {
+			if err != nil {
+				if !yield(nil, err) {
 					return
 				}
+				continue
+			}
+
+			device, err := directhid.Open(ctx, info.Path)
+			if err != nil {
+				if !yield(nil, err) {
+					return
+				}
+				continue
+			}
+
+			key := usbKey{Device: device}
+			if product := info.ProductStr.Value; product != nil {
+				key.product = *product
+			}
+			if !yield(key, nil) {
+				return
 			}
 		}
 	}
@@ -189,7 +194,7 @@ func enumerateUSB(usbNames *[]string) backend.Enumerator {
 // enumerateSmartCards opens inserted PC/SC cards as FIDO transports, trying
 // the standard FIDO applet first and Token2's proprietary one second, so each
 // card is reported once. Readers that are the smart card interface of a key
-// already seen over USB are skipped.
+// already examined over USB are skipped.
 func enumerateSmartCards(usbNames *[]string) backend.Enumerator {
 	return func(ctx context.Context) iter.Seq2[transport.Device, error] {
 		return func(yield func(transport.Device, error) bool) {
@@ -293,7 +298,7 @@ func run(ctx context.Context, out io.Writer, probing bool) (found int, worst sta
 		name      string
 		enumerate backend.Enumerator
 	}{
-		{"USB", enumerateUSB(&usbNames)},
+		{"USB", enumerateUSB},
 		{"USB, Windows proxy", hidproxy.Enumerate},
 		{"Smart card / NFC", enumerateSmartCards(&usbNames)},
 	}
@@ -327,6 +332,13 @@ func run(ctx context.Context, out io.Writer, probing bool) (found int, worst sta
 			if err != nil {
 				skip(source.name, err)
 				continue
+			}
+
+			// Only a key that was actually examined over USB may hide its
+			// smart card interface: if USB failed, that interface is the
+			// way left to reach the key.
+			if key, ok := deviceTransport.(usbKey); ok && key.product != "" {
+				usbNames = append(usbNames, key.product)
 			}
 
 			found++
@@ -441,16 +453,26 @@ func report(out io.Writer, title string, info protocol.AuthenticatorGetInfoRespo
 
 // probeSummary renders the outcome of probing for unadvertised algorithms.
 func probeSummary(probed probeResult) string {
-	switch {
-	case len(probed.hidden) > 0 && probed.inconclusive:
-		return fmt.Sprintf("🔍 Probe: %d hidden algorithm(s) found; some answers were unclear.", len(probed.hidden))
-	case len(probed.hidden) > 0:
-		return fmt.Sprintf("🔍 Probe: %d hidden algorithm(s) found.", len(probed.hidden))
-	case probed.inconclusive:
+	if probed.inconclusive {
 		return paint(styleDim, "🔍 Probe: inconclusive, this key does not answer in a way that can be probed.")
-	default:
-		return paint(styleDim, "🔍 Probe: nothing beyond what the key advertises.")
 	}
+
+	summary := paint(styleDim, "🔍 Probe: nothing beyond what the key advertises.")
+	if len(probed.hidden) > 0 {
+		summary = fmt.Sprintf("🔍 Probe: %d hidden algorithm(s) found.", len(probed.hidden))
+	}
+	if len(probed.unclear) == 0 {
+		return summary
+	}
+
+	names := make([]string, 0, len(probed.unclear))
+	for _, algorithm := range probed.unclear {
+		names = append(names, algorithms[algorithm].name)
+	}
+
+	// The second line is indented to sit under the first inside the card.
+	return summary + "\n" + paint(styleDim, "│") + "     No clear answer for " + strings.Join(names, ", ") +
+		": the key was busy or waiting for a touch."
 }
 
 // tier renders one row of the algorithm checklist.
