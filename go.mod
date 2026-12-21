@@ -15,7 +15,7 @@ require (
 	github.com/telesma-app/iso7816 v0.7.1
 	github.com/telesma-app/pcsc v0.10.2
 	github.com/telesma-app/windows-proxy v0.7.1
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
