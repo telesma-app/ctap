@@ -7,9 +7,10 @@ import (
 	"slices"
 )
 
-// NewMessage creates a new message.
+// NewMessage creates a new message. It rejects data above the CTAPHID limit of
+// 7609 bytes.
 func NewMessage(cid ChannelID, cmd Command, data []byte) (Message, error) {
-	if len(data) > 7609 {
+	if len(data) > maxRequestSize {
 		return nil, ErrMessageTooLarge
 	}
 

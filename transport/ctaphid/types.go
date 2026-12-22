@@ -10,6 +10,13 @@ const (
 	continuationPacketHeaderSize = 5
 	initPacketDataSize           = hidPacketSize - initPacketHeaderSize
 	continuationPacketDataSize   = hidPacketSize - continuationPacketHeaderSize
+
+	// maxRequestSize is the message limit of CTAP 2.3 PS, 11.2.4: an
+	// initialization packet and 128 continuation packets. Responses may exceed
+	// it, see [Message.ReadFrom].
+	maxRequestSize = initPacketDataSize + 128*continuationPacketDataSize
+	// sequenceMask keeps a continuation sequence below INIT_PACKET_BIT.
+	sequenceMask = INIT_PACKET_BIT - 1
 )
 
 type packet struct {

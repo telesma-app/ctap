@@ -5,6 +5,11 @@ import (
 	"io"
 )
 
+// ReadFrom reads one message from the device.
+//
+// Yubico-specific: responses may exceed the 7609 bytes allowed by CTAP 2.3 PS,
+// 11.2.4, in which case the continuation sequence wraps from 127 to 0. See
+// https://github.com/Yubico/python-fido2/commit/664f033d0
 func (m *Message) ReadFrom(device io.Reader) (int64, error) {
 	var (
 		bytesRead        int
@@ -66,7 +71,7 @@ func (m *Message) ReadFrom(device io.Reader) (int64, error) {
 
 			p.data = append([]byte(nil), rawPacket[continuationPacketHeaderSize:continuationPacketHeaderSize+dataCnt]...)
 			total -= dataCnt
-			expectedSequence++
+			expectedSequence = (expectedSequence + 1) & sequenceMask
 		}
 
 		*m = append(*m, &p)
