@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/telesma-app/ctap/credential"
 	"github.com/telesma-app/ctap/internal/pin"
 	"github.com/telesma-app/ctap/protocol"
 )
@@ -530,4 +531,21 @@ func validateAuthenticatorConfigCommand(
 	}
 
 	return nil
+}
+
+// validateCredentialCountInList applies the limit reported by the device, if
+// any. YubiKey firmware 6 reduced it from 8 to 1.
+func validateCredentialCountInList(
+	info protocol.AuthenticatorGetInfoResponse,
+	list []credential.PublicKeyCredentialDescriptor,
+) error {
+	limit := info.MaxCredentialCountInList
+	if limit == 0 || uint(len(list)) <= limit {
+		return nil
+	}
+
+	return &ErrorWithMessage{
+		Err:     ErrCredentialListTooLong,
+		Message: fmt.Sprintf("%d credentials, device accepts %d", len(list), limit),
+	}
 }

@@ -19,6 +19,7 @@ var (
 	ErrLargeBlobsIntegrityCheck = errors.New("device: large blobs integrity check failed")
 	ErrLargeBlobsTooBig         = errors.New("device: size of serialized large blobs is too big that token")
 	ErrSpecViolation            = errors.New("device: spec violation")
+	ErrCredentialListTooLong    = errors.New("device: credential list too long")
 )
 
 type ErrorWithMessage struct {

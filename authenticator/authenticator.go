@@ -251,6 +251,9 @@ func (d *Device) Lock(ctx context.Context, seconds uint) error {
 }
 
 // MakeCredential initiates the process of creating a new credential on a device with specified parameters and options.
+//
+// It returns [ErrCredentialListTooLong] if excludeList is longer than the device
+// accepts in one request.
 func (d *Device) MakeCredential(
 	ctx context.Context,
 	pinUvAuthToken []byte,
@@ -290,6 +293,10 @@ func (d *Device) MakeCredential(
 	}
 
 	if err := validateMakeCredentialAuthorization(d.info, pinUvAuthToken, options); err != nil {
+		return protocol.AuthenticatorMakeCredentialResponse{}, err
+	}
+
+	if err := validateCredentialCountInList(d.info, excludeList); err != nil {
 		return protocol.AuthenticatorMakeCredentialResponse{}, err
 	}
 
@@ -688,6 +695,9 @@ func (d *Device) MakeCredential(
 // GetAssertion provides a generator function to iterate over assertions stored on the device
 // for the specified Relying Party, clientData, and allowed list (in case of non-discoverable credentials).
 // It yields results via a callback function.
+//
+// It yields [ErrCredentialListTooLong] if allowList is longer than the device
+// accepts in one request.
 func (d *Device) GetAssertion(
 	ctx context.Context,
 	pinUvAuthToken []byte,
@@ -722,6 +732,11 @@ func (d *Device) GetAssertion(
 		}
 
 		if err := validateGetAssertionAuthorization(d.info, pinUvAuthToken, options); err != nil {
+			yield(protocol.AuthenticatorGetAssertionResponse{}, err)
+			return
+		}
+
+		if err := validateCredentialCountInList(d.info, allowList); err != nil {
 			yield(protocol.AuthenticatorGetAssertionResponse{}, err)
 			return
 		}
