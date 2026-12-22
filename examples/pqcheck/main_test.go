@@ -1,12 +1,16 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
 	"github.com/telesma-app/ctap/cose"
 	"github.com/telesma-app/ctap/credential"
 	"github.com/telesma-app/ctap/protocol"
+	"github.com/telesma-app/pcsc"
 )
 
 func TestReport(t *testing.T) {
@@ -42,6 +46,33 @@ func TestReport(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), test.want) {
 				t.Errorf("report lacks %q:\n%s", test.want, out.String())
+			}
+		})
+	}
+}
+
+func TestDescribeProblem(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"applet blocked by Windows", fmt.Errorf("iso7816: select FIDO applet: %w", pcsc.ErrNoAccess), "Reader: access denied by the operating system"},
+		{"HID blocked", fmt.Errorf("open: %w", fs.ErrPermission), "Reader: access denied by the operating system"},
+		{"card in use", pcsc.ErrSharingViolation, "Reader: the card reader is locked by another program"},
+		{"card without FIDO", errors.New("iso7816: select FIDO applet: SW=6a82"), ""},
+		{"other", errors.New("boom"), "Reader: boom"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, relevant := describeProblem("Reader", test.err)
+			if got != test.want || relevant != (test.want != "") {
+				t.Errorf("describeProblem = %q, %v, want %q", got, relevant, test.want)
 			}
 		})
 	}

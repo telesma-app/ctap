@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/telesma-app/ctap v0.53.3
+	github.com/telesma-app/hid v0.15.0
 	github.com/telesma-app/pcsc v0.10.2
 )
 
@@ -13,7 +14,6 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
-	github.com/telesma-app/hid v0.15.0 // indirect
 	github.com/telesma-app/iso7816 v0.7.1 // indirect
 	github.com/telesma-app/windows-proxy v0.7.1 // indirect
 	github.com/x448/float16 v0.8.4 // indirect

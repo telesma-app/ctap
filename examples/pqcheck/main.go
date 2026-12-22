@@ -9,12 +9,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
-	"github.com/telesma-app/ctap/backend"
 	directhid "github.com/telesma-app/ctap/backend/hid"
 	"github.com/telesma-app/ctap/backend/hidproxy"
 	ctappcsc "github.com/telesma-app/ctap/backend/pcsc"
@@ -23,8 +24,10 @@ import (
 	"github.com/telesma-app/ctap/options"
 	"github.com/telesma-app/ctap/protocol"
 	"github.com/telesma-app/ctap/transport"
+	"github.com/telesma-app/ctap/transport/ctaphid"
 	"github.com/telesma-app/ctap/transport/iso7816"
 	token2transport "github.com/telesma-app/ctap/transport/token2"
+	"github.com/telesma-app/hid"
 	"github.com/telesma-app/pcsc"
 )
 
@@ -154,38 +157,42 @@ var (
 	}
 )
 
-// usbKey is a FIDO HID transport together with its USB product name.
-type usbKey struct {
+// namedKey is a FIDO transport together with the name shown to the user: the
+// USB product, or the PC/SC reader for a card.
+type namedKey struct {
 	transport.Device
 
-	product string
+	name string
+	usb  bool
 }
 
-// enumerateUSB opens FIDO HID keys, keeping the USB product name of each.
-func enumerateUSB(ctx context.Context) iter.Seq2[transport.Device, error] {
-	return func(yield func(transport.Device, error) bool) {
-		for info, err := range directhid.Devices(ctx) {
-			if err != nil {
-				if !yield(nil, err) {
+// enumerateHID opens FIDO HID keys, keeping the USB product name of each.
+func enumerateHID(
+	devices func(context.Context) iter.Seq2[*hid.DeviceInfo, error],
+	open func(context.Context, string) (*ctaphid.Transport, error),
+) func(context.Context) iter.Seq2[namedKey, error] {
+	return func(ctx context.Context) iter.Seq2[namedKey, error] {
+		return func(yield func(namedKey, error) bool) {
+			for info, err := range devices(ctx) {
+				if err != nil {
+					if !yield(namedKey{}, err) {
+						return
+					}
+					continue
+				}
+
+				key := namedKey{usb: true}
+				if product := info.ProductStr.Value; product != nil {
+					key.name = *product
+				}
+
+				device, err := open(ctx, info.Path)
+				if err == nil {
+					key.Device = device
+				}
+				if !yield(key, err) {
 					return
 				}
-				continue
-			}
-
-			device, err := directhid.Open(ctx, info.Path)
-			if err != nil {
-				if !yield(nil, err) {
-					return
-				}
-				continue
-			}
-
-			key := usbKey{Device: device}
-			if product := info.ProductStr.Value; product != nil {
-				key.product = *product
-			}
-			if !yield(key, nil) {
-				return
 			}
 		}
 	}
@@ -195,18 +202,19 @@ func enumerateUSB(ctx context.Context) iter.Seq2[transport.Device, error] {
 // the standard FIDO applet first and Token2's proprietary one second, so each
 // card is reported once. Readers that are the smart card interface of a key
 // already examined over USB are skipped.
-func enumerateSmartCards(usbNames *[]string) backend.Enumerator {
-	return func(ctx context.Context) iter.Seq2[transport.Device, error] {
-		return func(yield func(transport.Device, error) bool) {
+func enumerateSmartCards(usbNames *[]string) func(context.Context) iter.Seq2[namedKey, error] {
+	return func(ctx context.Context) iter.Seq2[namedKey, error] {
+		return func(yield func(namedKey, error) bool) {
 			for reader, err := range ctappcsc.Devices(ctx) {
 				if err != nil {
-					yield(nil, err)
+					yield(namedKey{}, err)
 					return
 				}
 				if isUSBKeyReader(reader.Name, *usbNames) {
 					continue
 				}
-				if !yield(openCard(ctx, reader.Name)) {
+				device, err := openCard(ctx, reader.Name)
+				if !yield(namedKey{Device: device, name: reader.Name}, err) {
 					return
 				}
 			}
@@ -296,25 +304,21 @@ func run(ctx context.Context, out io.Writer, probing bool) (found int, worst sta
 	var usbNames []string
 	sources := []struct {
 		name      string
-		enumerate backend.Enumerator
+		enumerate func(context.Context) iter.Seq2[namedKey, error]
 	}{
-		{"USB", enumerateUSB},
-		{"USB, Windows proxy", hidproxy.Enumerate},
+		{"USB", enumerateHID(directhid.Devices, directhid.Open)},
+		{"USB, Windows proxy", enumerateHID(hidproxy.Devices, hidproxy.Open)},
 		{"Smart card / NFC", enumerateSmartCards(&usbNames)},
 	}
 	var problems []string
-	skip := func(sourceName string, err error) {
-		if errors.Is(err, hidproxy.ErrNotSupported) {
+	needAdmin := false
+	skip := func(title string, err error) {
+		problem, relevant := describeProblem(title, err)
+		if !relevant {
 			return
 		}
-		// A card without the standard FIDO applet is not a security key on
-		// this path: a bank card, or a key the Token2 source handles instead.
-		if strings.Contains(err.Error(), "select FIDO applet") {
-			return
-		}
-		problem := fmt.Sprintf("%s: %v", sourceName, err)
-		if errors.Is(err, pcsc.ErrSharingViolation) {
-			problem = sourceName + ": the card reader is locked by another program"
+		if runtime.GOOS == "windows" && isAccessDenied(err) {
+			needAdmin = true
 		}
 		if !slices.Contains(problems, problem) {
 			problems = append(problems, problem)
@@ -322,27 +326,31 @@ func run(ctx context.Context, out io.Writer, probing bool) (found int, worst sta
 	}
 
 	for _, source := range sources {
-		for deviceTransport, err := range source.enumerate(ctx) {
+		for key, err := range source.enumerate(ctx) {
+			title := source.name
+			if key.name != "" {
+				title += " · " + key.name
+			}
 			if err != nil {
-				skip(source.name, err)
+				skip(title, err)
 				continue
 			}
 
-			info, probed, err := examine(ctx, deviceTransport, probing)
+			info, probed, err := examine(ctx, key.Device, probing)
 			if err != nil {
-				skip(source.name, err)
+				skip(title, err)
 				continue
 			}
 
 			// Only a key that was actually examined over USB may hide its
 			// smart card interface: if USB failed, that interface is the
 			// way left to reach the key.
-			if key, ok := deviceTransport.(usbKey); ok && key.product != "" {
-				usbNames = append(usbNames, key.product)
+			if key.usb && key.name != "" {
+				usbNames = append(usbNames, key.name)
 			}
 
 			found++
-			worst = min(worst, report(out, fmt.Sprintf("Key #%d · %s", found, source.name), info, probed))
+			worst = min(worst, report(out, fmt.Sprintf("Key #%d · %s", found, title), info, probed))
 		}
 	}
 
@@ -356,6 +364,9 @@ func run(ctx context.Context, out io.Writer, probing bool) (found int, worst sta
 		if locked {
 			fmt.Fprintln(out, "   "+paint(styleCyan, "➜")+" Close apps that use smart cards and run the check again.")
 		}
+		if needAdmin {
+			fmt.Fprintln(out, "   "+paint(styleCyan, "➜")+" Run the check as administrator: Windows blocks direct access to security keys without it.")
+		}
 		fmt.Fprintln(out)
 	}
 
@@ -365,6 +376,32 @@ func run(ctx context.Context, out io.Writer, probing bool) (found int, worst sta
 	}
 
 	return found, worst
+}
+
+// describeProblem explains why a key was not examined. It returns false for
+// errors that do not hide a key.
+func describeProblem(title string, err error) (string, bool) {
+	switch {
+	case errors.Is(err, hidproxy.ErrNotSupported):
+		return "", false
+	case isAccessDenied(err):
+		return title + ": access denied by the operating system", true
+	case errors.Is(err, pcsc.ErrSharingViolation):
+		return title + ": the card reader is locked by another program", true
+	case strings.Contains(err.Error(), "select FIDO applet"):
+		// A card without the standard FIDO applet is not a security key on
+		// this path: a bank card, or a key the Token2 source handles instead.
+		return "", false
+	default:
+		return fmt.Sprintf("%s: %v", title, err), true
+	}
+}
+
+// isAccessDenied reports a refusal by the operating system. Without
+// administrator rights, Windows blocks both FIDO HID devices and the selection
+// of the FIDO applet over PC/SC.
+func isAccessDenied(err error) bool {
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, pcsc.ErrNoAccess)
 }
 
 // examine reads what the key advertises and, when asked, probes it for more.
