@@ -37,12 +37,33 @@ const (
 	AlgorithmPS384 Algorithm = -38
 	// AlgorithmPS512 is RSASSA-PSS with SHA-512.
 	AlgorithmPS512 Algorithm = -39
+	// AlgorithmMLDSA44 is ML-DSA-44 with an empty context.
+	AlgorithmMLDSA44 Algorithm = -48
+	// AlgorithmMLDSA65 is ML-DSA-65 with an empty context.
+	AlgorithmMLDSA65 Algorithm = -49
+	// AlgorithmMLDSA87 is ML-DSA-87 with an empty context.
+	AlgorithmMLDSA87 Algorithm = -50
 	// AlgorithmECDHESHKDF256 is ECDH ES with HKDF-SHA-256.
 	AlgorithmECDHESHKDF256 Algorithm = -25
 	// AlgorithmESP256SplitARKGPlaceholder is ESP256-split using a private key derived by ARKG-P256.
 	AlgorithmESP256SplitARKGPlaceholder Algorithm = -65539
 	// AlgorithmARKGP256Placeholder identifies the ARKG-P256 instance.
 	AlgorithmARKGP256Placeholder Algorithm = -65700
+
+	// Composite ML-DSA signatures from draft-ietf-jose-pq-composite-sigs-07. The
+	// draft only requests these values, so IANA may assign different ones. Keys
+	// use [KeyTypeAKP]. [Key.PublicKey] and [VerifySignature] do not support them.
+
+	// AlgorithmMLDSA44ES256Placeholder is ML-DSA-44 combined with ECDSA with SHA-256 on the P-256 curve.
+	AlgorithmMLDSA44ES256Placeholder Algorithm = -54
+	// AlgorithmMLDSA65ES256Placeholder is ML-DSA-65 combined with ECDSA with SHA-256 on the P-256 curve.
+	AlgorithmMLDSA65ES256Placeholder Algorithm = -55
+	// AlgorithmMLDSA65ES384Placeholder is ML-DSA-65 combined with ECDSA with SHA-384 on the P-384 curve.
+	AlgorithmMLDSA65ES384Placeholder Algorithm = -56
+	// AlgorithmMLDSA87ES384Placeholder is ML-DSA-87 combined with ECDSA with SHA-384 on the P-384 curve.
+	AlgorithmMLDSA87ES384Placeholder Algorithm = -57
+	// AlgorithmMLDSA44Ed25519Placeholder is ML-DSA-44 combined with Ed25519.
+	AlgorithmMLDSA44Ed25519Placeholder Algorithm = -58
 )
 
 // COSE common key parameter labels.
@@ -56,6 +77,9 @@ const (
 	KeyTypeOKP = 1
 	KeyTypeEC2 = 2
 	KeyTypeRSA = 3
+	// KeyTypeAKP identifies an algorithm key pair, whose parameters depend on
+	// the key's algorithm.
+	KeyTypeAKP = 7
 	// KeyTypeARKGPublicSeedPlaceholder identifies an ARKG public seed.
 	KeyTypeARKGPublicSeedPlaceholder = -65537
 )
@@ -77,6 +101,11 @@ const (
 const (
 	RSAKeyParameterN = -1
 	RSAKeyParameterE = -2
+)
+
+// COSE AKP key parameter labels.
+const (
+	AKPKeyParameterPub = -1
 )
 
 // COSE elliptic curve identifiers used by CTAP.

@@ -45,6 +45,9 @@ func TestFilterCredentialParameters(t *testing.T) {
 		{Type: credential.PublicKeyCredentialTypePublicKey, Algorithm: cose.AlgorithmES256K},
 		{Type: credential.PublicKeyCredentialTypePublicKey, Algorithm: cose.AlgorithmRS1},
 		{Type: credential.PublicKeyCredentialTypePublicKey, Algorithm: cose.Algorithm(12345)},
+		{Type: credential.PublicKeyCredentialTypePublicKey, Algorithm: cose.AlgorithmMLDSA44},
+		{Type: credential.PublicKeyCredentialTypePublicKey, Algorithm: cose.AlgorithmMLDSA65},
+		{Type: credential.PublicKeyCredentialTypePublicKey, Algorithm: cose.AlgorithmMLDSA87},
 	}
 	original := slices.Clone(parameters)
 
@@ -77,6 +80,10 @@ func TestFilterCredentialParameters(t *testing.T) {
 		cose.AlgorithmPS384,
 		cose.AlgorithmPS512,
 	}
+	if cose.AlgorithmMLDSA44.FIPS140Approved() {
+		want = append(want, cose.AlgorithmMLDSA44, cose.AlgorithmMLDSA65, cose.AlgorithmMLDSA87)
+	}
+
 	if !slices.Equal(got, want) {
 		t.Fatalf("filtered algorithms = %v, want %v", got, want)
 	}

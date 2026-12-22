@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	cryptofips140 "crypto/fips140"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -65,6 +66,8 @@ func (k Key) PublicKey() (crypto.PublicKey, error) {
 		publicKey, err = k.ec2PublicKey()
 	case KeyTypeRSA:
 		publicKey, err = k.rsaPublicKey()
+	case KeyTypeAKP:
+		publicKey, err = k.akpPublicKey()
 	default:
 		return nil, fmt.Errorf("%w: key type %d", ErrUnsupportedKey, keyType)
 	}
@@ -165,6 +168,14 @@ func VerifySignature(publicKey crypto.PublicKey, algorithm Algorithm, message, s
 		}
 
 		return nil
+	case signatureMLDSA:
+		key := publicKey.(*mldsa.PublicKey)
+
+		if err := mldsa.Verify(key, message, signature, nil); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidSignature, err)
+		}
+
+		return nil
 	default:
 		panic("unreachable COSE signature kind")
 	}
@@ -245,6 +256,11 @@ func validatePublicKeyAlgorithm(
 		if _, ok := publicKey.(*rsa.PublicKey); !ok {
 			return ErrKeyAlgorithmMismatch
 		}
+	case signatureMLDSA:
+		key, ok := publicKey.(*mldsa.PublicKey)
+		if !ok || key.Parameters() != spec.mldsa {
+			return ErrKeyAlgorithmMismatch
+		}
 	default:
 		panic("unreachable COSE signature kind")
 	}
@@ -260,6 +276,7 @@ const (
 	signatureECDSASecp256k1
 	signatureRSA
 	signatureRSAPSS
+	signatureMLDSA
 )
 
 // fips140Approval classifies an algorithm under the CTAP FIPS 140-3 policy.
@@ -278,6 +295,7 @@ type signatureAlgorithm struct {
 	kind  signatureKind
 	hash  crypto.Hash
 	curve int64
+	mldsa mldsa.Parameters
 	fips  fips140Approval
 }
 
@@ -299,6 +317,9 @@ var signatureAlgorithms = map[Algorithm]signatureAlgorithm{
 	AlgorithmPS256:   {kind: signatureRSAPSS, hash: crypto.SHA256, fips: fips140Approved},
 	AlgorithmPS384:   {kind: signatureRSAPSS, hash: crypto.SHA384, fips: fips140Approved},
 	AlgorithmPS512:   {kind: signatureRSAPSS, hash: crypto.SHA512, fips: fips140Approved},
+	AlgorithmMLDSA44: {kind: signatureMLDSA, mldsa: mldsa.MLDSA44(), fips: fips140MLDSA},
+	AlgorithmMLDSA65: {kind: signatureMLDSA, mldsa: mldsa.MLDSA65(), fips: fips140MLDSA},
+	AlgorithmMLDSA87: {kind: signatureMLDSA, mldsa: mldsa.MLDSA87(), fips: fips140MLDSA},
 }
 
 // FIPS140Approved reports whether a may be requested for credential generation
@@ -454,6 +475,43 @@ func (k Key) rsaPublicKey() (crypto.PublicKey, error) {
 	}
 
 	return &rsa.PublicKey{N: n, E: int(e)}, nil
+}
+
+// akpPublicKey selects the parameter set by algorithm, since AKP keys carry no
+// other type information.
+func (k Key) akpPublicKey() (crypto.PublicKey, error) {
+	algorithm, err := k.Algorithm()
+	if err != nil {
+		return nil, err
+	}
+
+	spec, found := signatureAlgorithms[algorithm]
+	if !found {
+		return nil, fmt.Errorf("%w: %d", ErrUnsupportedAlgorithm, algorithm)
+	}
+
+	// ML-DSA is the only supported algorithm that uses AKP keys.
+	if spec.kind != signatureMLDSA {
+		return nil, ErrKeyAlgorithmMismatch
+	}
+
+	if cryptofips140.Enabled() && spec.fips != fips140Approved {
+		return nil, &ctapfips140.PolicyError{
+			Operation: fmt.Sprintf("COSE signature algorithm %d", algorithm),
+		}
+	}
+
+	pub, err := keyBytes(k, AKPKeyParameterPub, "pub")
+	if err != nil {
+		return nil, err
+	}
+
+	publicKey, err := mldsa.NewPublicKey(spec.mldsa, pub)
+	if err != nil {
+		return nil, fmt.Errorf("cose: invalid %s public key: %w", spec.mldsa, err)
+	}
+
+	return publicKey, nil
 }
 
 func keyInteger(k Key, label int, name string) (int64, error) {

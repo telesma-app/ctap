@@ -6,6 +6,7 @@ The `fips140` package follows Go's process-wide `crypto/fips140.Enabled()` state
 
 - filters `MakeCredential` and `previewSign` key-generation algorithms, rejecting a request only when none remain;
 - accepts ES256/384/512, ESP256/384/512, Ed25519, RS256/384/512, and PS256/384/512 for key generation;
+- accepts ML-DSA-44/65/87 unless built with Go Cryptographic Module v1.0, which does not implement ML-DSA;
 - requires PIN/UV auth protocol 2; `Device` rejects authenticators that offer only protocol 1;
 - rejects local Ed448, secp256k1, RS1, and ARKG-P256 operations; and
 - performs large-blob encryption in the Go Cryptographic Module.
