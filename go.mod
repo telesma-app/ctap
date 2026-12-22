@@ -11,7 +11,7 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/telesma-app/ble v0.2.1
-	github.com/telesma-app/hid v0.14.2
+	github.com/telesma-app/hid v0.15.0
 	github.com/telesma-app/iso7816 v0.7.1
 	github.com/telesma-app/pcsc v0.10.2
 	github.com/telesma-app/windows-proxy v0.7.1
@@ -22,7 +22,7 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
