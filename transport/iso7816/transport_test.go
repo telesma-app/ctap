@@ -162,7 +162,7 @@ func TestCBORClosesCardAfterInterruptedChaining(t *testing.T) {
 	data := bytes.Repeat([]byte{0xaa}, 241)
 	data[0] = 0x01
 	transport, card := newFakeTransport(t, exchange{
-		request:  append([]byte{0x90, 0x10, 0x00, 0x00, 0xf0}, data[:240]...),
+		request:  append([]byte{0x90, 0x10, 0x80, 0x00, 0xf0}, data[:240]...),
 		response: []byte{0x90, 0x00},
 		after:    cancel,
 	})
