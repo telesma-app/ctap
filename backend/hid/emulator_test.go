@@ -71,7 +71,7 @@ func TestEmulator(t *testing.T) {
 	})
 
 	t.Run("register and sign in without PIN", func(t *testing.T) {
-		assertion := registerAndSignIn(ctx, t, device, nil, false)
+		assertion := registerAndSignIn(ctx, t, device, noToken, false)
 
 		if !assertion.AuthData.Flags.UserPresent() {
 			t.Error("assertion does not report user presence")
@@ -107,19 +107,19 @@ func TestEmulator(t *testing.T) {
 			t.Skip("the PIN was not set")
 		}
 
-		// A new token invalidates the previous one, so one token carries both
-		// permissions.
-		token, err := device.GetPinUvAuthTokenUsingPIN(
-			ctx,
-			emulatorPIN,
-			protocol.PermissionMakeCredential|protocol.PermissionGetAssertion,
-			emulatorRPID,
-		)
-		if err != nil {
-			t.Fatalf("get PIN token: %v", err)
+		// The authenticator keeps one token at a time and clears its
+		// permissions after a command that collects user presence, so each
+		// command gets a token of its own.
+		pinToken := func(permission protocol.Permission) []byte {
+			token, err := device.GetPinUvAuthTokenUsingPIN(ctx, emulatorPIN, permission, emulatorRPID)
+			if err != nil {
+				t.Fatalf("get PIN token: %v", err)
+			}
+
+			return token
 		}
 
-		assertion := registerAndSignIn(ctx, t, device, token, true)
+		assertion := registerAndSignIn(ctx, t, device, pinToken, true)
 
 		if !assertion.AuthData.Flags.UserVerified() {
 			t.Error("assertion does not report user verification")
@@ -130,6 +130,8 @@ func TestEmulator(t *testing.T) {
 		}
 	})
 }
+
+func noToken(protocol.Permission) []byte { return nil }
 
 func pinIsSet(ctx context.Context, t *testing.T, device *ctapauthenticator.Device) bool {
 	t.Helper()
@@ -145,12 +147,12 @@ func pinIsSet(ctx context.Context, t *testing.T, device *ctapauthenticator.Devic
 // registerAndSignIn creates an ES256 credential, asserts it and verifies the
 // assertion signature with the public key returned at registration. With
 // discoverable set, the credential is a passkey and is found without an allow
-// list.
+// list. token supplies the PIN/UV token for each command.
 func registerAndSignIn(
 	ctx context.Context,
 	t *testing.T,
 	device *ctapauthenticator.Device,
-	token []byte,
+	token func(protocol.Permission) []byte,
 	discoverable bool,
 ) protocol.AuthenticatorGetAssertionResponse {
 	t.Helper()
@@ -162,7 +164,7 @@ func registerAndSignIn(
 
 	created, err := device.MakeCredential(
 		ctx,
-		token,
+		token(protocol.PermissionMakeCredential),
 		[]byte(`{"type":"webauthn.create"}`),
 		credential.PublicKeyCredentialRpEntity{ID: emulatorRPID, Name: "Emulator"},
 		credential.PublicKeyCredentialUserEntity{ID: []byte("emulator-user"), Name: "emulator"},
@@ -208,7 +210,7 @@ func registerAndSignIn(
 
 	var assertions []protocol.AuthenticatorGetAssertionResponse
 
-	for assertion, err := range device.GetAssertion(ctx, token, emulatorRPID, clientData, allowList, nil, nil) {
+	for assertion, err := range device.GetAssertion(ctx, token(protocol.PermissionGetAssertion), emulatorRPID, clientData, allowList, nil, nil) {
 		if err != nil {
 			t.Fatalf("getAssertion: %v", err)
 		}
