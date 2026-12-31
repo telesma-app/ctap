@@ -115,6 +115,15 @@ unit tests and prints both totals; the job writes that table to its summary.
 The job fails when the merged total falls below `COVERAGE_MIN`, set in the
 workflow.
 
+The `Key` workflow also runs both tests on `windows-latest`, where
+[usbip-win2](https://github.com/vadimgrn/usbip-win2) attaches the key. The
+script is for Linux; on Windows start the key with `rsk-emu start --name NAME
+--auto` and set the two variables yourself. `CTAP_EMULATOR_HID` is the `hid`
+value from `rsk-emu status NAME --json`. `CTAP_EMULATOR_READER` is the reader
+name under `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\Readers`: on
+Windows `--wait-pcsc` fails, because the Smart Card service runs only while a
+reader exists.
+
 ## Opt-in BLE hardware test
 
 The BLE hardware test is excluded from normal runs. On macOS, grant Bluetooth
