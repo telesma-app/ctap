@@ -54,9 +54,21 @@ jobs:
           sudo udevadm control --reload-rules
 
       - name: Set up PC/SC
-        # The runner has no login seat, so polkit would refuse access to pcscd.
         run: |
           sudo apt-get install -y pcscd libccid
+
+          # libccid drives only the readers on its list, and the key's
+          # 1209:f1d2 is not there yet. The three arrays run in parallel, so
+          # each gets its entry first.
+          plist=/usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist
+          for entry in ifdVendorID=0x1209 ifdProductID=0xF1D2 "ifdFriendlyName=RS-Key Security Key"; do
+            sudo sed -i --follow-symlinks \
+              "/<key>${entry%%=*}<\/key>/{n;s|<array>|<array>\n\t\t<string>${entry#*=}</string>|}" "$plist"
+          done
+          grep -A2 -E '<key>ifd(VendorID|ProductID|FriendlyName)</key>' "$plist"
+          [ "$(grep -c -E '<string>(0x1209|0xF1D2|RS-Key Security Key)</string>' "$plist")" -ge 3 ]
+
+          # The runner has no login seat, so polkit would refuse access to pcscd.
           sudo tee /etc/polkit-1/rules.d/70-pcsc.rules <<'EOF'
           polkit.addRule(function (action, subject) {
             if (action.id == "org.debian.pcsc-lite.access_pcsc" ||
@@ -65,7 +77,9 @@ jobs:
             }
           });
           EOF
-          sudo systemctl restart polkit pcscd.socket
+          sudo systemctl restart polkit
+          sudo systemctl stop pcscd.service || true
+          sudo systemctl restart pcscd.socket
 
       - name: Install rsk-emu
         run: |
