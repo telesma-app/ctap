@@ -115,3 +115,95 @@ jobs:
           set -o pipefail
           scripts/coverage-summary.sh "$RUNNER_TEMP/coverage/unit" "$RUNNER_TEMP/coverage/emulator" |
             tee -a "$GITHUB_STEP_SUMMARY"
+
+  emulator-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      USBIP_VERSION: 0.9.8.1
+      USBIP_SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
+      RSK_EMU_ZIP_SHA256: 1a397cb4a1691f9ae26ce9ca382a38c547293222449892da195640578a9fef81
+      RSK_EMU_HOME: ${{ runner.temp }}\rsk-emu-home
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # usbip-win2 is the USB/IP client that attaches the emulated key.
+      - name: Install the USB/IP client
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP "USBip-$env:USBIP_VERSION-x64.exe"
+          curl.exe -fsSL -o $exe "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/USBip-$env:USBIP_VERSION-x64.exe"
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $env:USBIP_SHA256) { throw 'usbip-win2 installer hash mismatch' }
+          $log = Join-Path $env:RUNNER_TEMP 'usbip-install.log'
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
+          Get-Content $log -Tail 40 -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "usbip-win2 installer exited with $($p.ExitCode)" }
+          & "$env:ProgramFiles\USBip\usbip.exe" --version
+          & "$env:ProgramFiles\USBip\usbip.exe" port
+
+      - name: Install rsk-emu
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'rsk-emu.zip'
+          curl.exe -fsSL -o $zip "https://github.com/RS-Key/rsk-emu/releases/download/$env:RSK_EMU_VERSION/rsk-emu-$env:RSK_EMU_VERSION-windows-x64.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:RSK_EMU_ZIP_SHA256) { throw 'rsk-emu archive hash mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'rsk-emu'
+          Expand-Archive $zip -DestinationPath $dir
+          $bin = Get-ChildItem $dir -Recurse -Filter rsk-emu.exe | Select-Object -First 1
+          if (-not $bin) { throw 'rsk-emu.exe is not in the archive' }
+          $bin.DirectoryName >> $env:GITHUB_PATH
+          & $bin.FullName --version
+
+      - name: Check the USB/IP host
+        run: rsk-emu doctor --json
+
+      - name: Start the emulated key
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force $env:RSK_EMU_HOME | Out-Null
+          # The launcher's output goes to a file: a pipe it keeps open would hang the step.
+          $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
+          $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--timeout', '360' `
+            -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -Wait -PassThru
+          Get-Content $log, "$log.err" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "rsk-emu start exited with $($p.ExitCode)" }
+
+      - name: Test against the emulator
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $status = $null
+          foreach ($i in 1..120) {
+            $status = rsk-emu status ctap-ci --json | ConvertFrom-Json
+            if ($status.ready -and $status.hid) { break }
+            Start-Sleep 1
+          }
+          $status | ConvertTo-Json -Depth 5
+          if (-not ($status.ready -and $status.hid)) { throw 'the key did not become ready' }
+          $env:CTAP_EMULATOR_HID = $status.hid
+          $env:CTAP_EMULATOR_READER = $status.reader
+          go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Show the USB state
+        if: always()
+        continue-on-error: true
+        run: |
+          rsk-emu status ctap-ci --json
+          rsk-emu list
+          & "$env:ProgramFiles\USBip\usbip.exe" port
+          Get-PnpDevice -PresentOnly | Where-Object InstanceId -Like '*VID_1209&PID_F1D2*' | Format-Table Class, Status, FriendlyName, InstanceId -AutoSize
+          Get-Service SCardSvr | Format-List Status, StartType
+
+      - name: Stop the emulated key
+        if: always()
+        continue-on-error: true
+        run: rsk-emu stop ctap-ci
