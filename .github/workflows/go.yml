@@ -105,11 +105,14 @@ jobs:
           cache-dependency-path: go.sum
 
       - name: Install the USB/IP client
+        # Which package carries usbip and vhci_hcd depends on the runner kernel.
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            linux-tools-common "linux-tools-$(uname -r)" \
-            "linux-modules-extra-$(uname -r)" libpcsclite1 jq
+          sudo apt-get install -y linux-tools-common libpcsclite1 jq
+          for package in "linux-tools-$(uname -r)" "linux-modules-extra-$(uname -r)"; do
+            sudo apt-get install -y "$package" || echo "::notice::$package is not available"
+          done
+          find "/lib/modules/$(uname -r)" -name 'vhci*' -o -name 'usbip*'
           sudo modprobe vhci_hcd
           usbip version
 
