@@ -104,7 +104,15 @@ func enumerator(
 				}
 
 				transport, err := open(ctx, id)
-				if !yield(transport, err) {
+				if err != nil {
+					if !yield(nil, err) {
+						return
+					}
+
+					continue
+				}
+
+				if !yield(transport, nil) {
 					return
 				}
 			}

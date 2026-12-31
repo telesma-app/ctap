@@ -74,7 +74,15 @@ func Enumerate(ctx context.Context) iter.Seq2[ctaptransport.Device, error] {
 			}
 
 			transport, err := Open(ctx, reader.Name)
-			if !yield(transport, err) {
+			if err != nil {
+				if !yield(nil, err) {
+					return
+				}
+
+				continue
+			}
+
+			if !yield(transport, nil) {
 				return
 			}
 		}
