@@ -110,10 +110,13 @@ waits for the key's PC/SC reader and runs `TestEmulatorPCSC`; that needs
 `master` and every pull request.
 
 With `CTAP_COVERDIR` set, the script leaves coverage data for the whole module
-in that directory. `scripts/coverage-summary.sh` merges it with data from the
-unit tests and prints both totals; the job writes that table to its summary.
-The job also uploads both profiles to [Codecov](https://app.codecov.io/gh/telesma-app/ctap)
-under the `unit` and `emulator` flags.
+in that directory, in the format `go tool covdata` reads.
+
+## Coverage
+
+[Codecov](https://app.codecov.io/gh/telesma-app/ctap) merges two uploads per
+commit: the `unit` flag from the `build` job in `.github/workflows/go.yml` and
+the `emulator` flag from `.github/workflows/key.yml`.
 
 ## Opt-in BLE hardware test
 

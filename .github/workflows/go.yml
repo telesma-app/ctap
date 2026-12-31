@@ -16,6 +16,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write # Codecov accepts the job's OIDC token in place of a secret.
     steps:
     - uses: actions/checkout@v7
 
@@ -35,7 +38,16 @@ jobs:
       run: go build -v ./...
 
     - name: Test
-      run: go test -v ./...
+      run: go test -v -coverprofile=coverage.out ./...
+
+    - name: Upload coverage
+      if: matrix.os == 'ubuntu-latest'
+      uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+      with:
+        use_oidc: true
+        files: coverage.out
+        flags: unit
+        disable_search: true
 
     - name: Test on 32-bit x86 (linux/386)
       if: matrix.os == 'ubuntu-latest'
