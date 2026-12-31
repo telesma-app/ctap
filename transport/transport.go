@@ -4,6 +4,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/telesma-app/ctap/protocol"
@@ -28,9 +29,14 @@ func ValidateCBORResponse(command protocol.Command, response CBORResponse) (CBOR
 type CTAPError struct {
 	Command    protocol.Command
 	StatusCode StatusCode
+	Vendor     bool
 }
 
 func (e *CTAPError) Error() string {
+	if e.Vendor {
+		return fmt.Sprintf("vendor command 0x%02x failed (%s)", byte(e.Command), e.StatusCode)
+	}
+
 	return e.Command.String() + " failed (" + e.StatusCode.String() + ")"
 }
 

@@ -105,10 +105,10 @@ const _BioEnrollmentSubCommand_name = "BioEnrollmentSubCommandEnrollBeginBioEnro
 var _BioEnrollmentSubCommand_index = [...]uint16{0, 34, 80, 126, 169, 207, 246, 293}
 
 func (i BioEnrollmentSubCommand) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_BioEnrollmentSubCommand_index)-1 {
+	if i < 1 || i > 7 {
 		return "BioEnrollmentSubCommand(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 1
 	return _BioEnrollmentSubCommand_name[_BioEnrollmentSubCommand_index[idx]:_BioEnrollmentSubCommand_index[idx+1]]
 }
 func _() {
@@ -129,10 +129,10 @@ const _CredentialManagementSubCommand_name = "CredentialManagementSubCommandGetC
 var _CredentialManagementSubCommand_index = [...]uint16{0, 46, 93, 144, 199, 266, 312, 363}
 
 func (i CredentialManagementSubCommand) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_CredentialManagementSubCommand_index)-1 {
+	if i < 1 || i > 7 {
 		return "CredentialManagementSubCommand(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 1
 	return _CredentialManagementSubCommand_name[_CredentialManagementSubCommand_index[idx]:_CredentialManagementSubCommand_index[idx+1]]
 }
 func _() {
@@ -143,16 +143,26 @@ func _() {
 	_ = x[ConfigSubCommandToggleAlwaysUv-2]
 	_ = x[ConfigSubCommandSetMinPINLength-3]
 	_ = x[ConfigSubCommandEnableLongTouchForReset-4]
+	_ = x[ConfigSubCommandVendorPrototype-255]
 }
 
-const _ConfigSubCommand_name = "ConfigSubCommandEnableEnterpriseAttestationConfigSubCommandToggleAlwaysUvConfigSubCommandSetMinPINLengthConfigSubCommandEnableLongTouchForReset"
+const (
+	_ConfigSubCommand_name_0 = "ConfigSubCommandEnableEnterpriseAttestationConfigSubCommandToggleAlwaysUvConfigSubCommandSetMinPINLengthConfigSubCommandEnableLongTouchForReset"
+	_ConfigSubCommand_name_1 = "ConfigSubCommandVendorPrototype"
+)
 
-var _ConfigSubCommand_index = [...]uint8{0, 43, 73, 104, 143}
+var (
+	_ConfigSubCommand_index_0 = [...]uint8{0, 43, 73, 104, 143}
+)
 
 func (i ConfigSubCommand) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_ConfigSubCommand_index)-1 {
+	switch {
+	case 1 <= i && i <= 4:
+		i -= 1
+		return _ConfigSubCommand_name_0[_ConfigSubCommand_index_0[i]:_ConfigSubCommand_index_0[i+1]]
+	case i == 255:
+		return _ConfigSubCommand_name_1
+	default:
 		return "ConfigSubCommand(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
-	return _ConfigSubCommand_name[_ConfigSubCommand_index[idx]:_ConfigSubCommand_index[idx+1]]
 }

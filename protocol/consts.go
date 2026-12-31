@@ -19,6 +19,11 @@ const (
 	PrototypeAuthenticatorCredentialManagement Command = 0x41
 )
 
+// IsVendor reports whether c is in the vendor range, which includes the prototypes.
+func (c Command) IsVendor() bool {
+	return c >= 0x40 && c <= 0xbf
+}
+
 type ClientPINSubCommand byte
 
 const (
@@ -95,7 +100,7 @@ const (
 	ConfigSubCommandToggleAlwaysUv
 	ConfigSubCommandSetMinPINLength
 	ConfigSubCommandEnableLongTouchForReset
-	ConfigSubCommandVendorPrototype = 0xff
+	ConfigSubCommandVendorPrototype ConfigSubCommand = 0xff
 )
 
 type Option string

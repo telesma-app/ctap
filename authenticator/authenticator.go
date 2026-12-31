@@ -1159,6 +1159,30 @@ func (d *Device) Vendor(
 	return transport.Vendor(ctx, command, data)
 }
 
+// VendorCommand sends an authenticator command from the vendor range 0x40-0xBF.
+// request is sent unchanged, so the caller adds any pinUvAuthParam itself.
+// 0x40 and 0x41 are rejected on FIDO_2_1_PRE devices, where they are prototypes.
+func (d *Device) VendorCommand(ctx context.Context, command protocol.Command, request []byte) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	switch command {
+	case protocol.PrototypeAuthenticatorBioEnrollment, protocol.PrototypeAuthenticatorCredentialManagement:
+		if d.info.Versions.Supports(protocol.FIDO_2_1_PRE) {
+			return nil, &ErrorWithMessage{Err: client.ErrNotVendorCommand, Message: command.String()}
+		}
+	}
+
+	response, err := d.ctapClient.VendorCommand(ctx, command, request)
+	if err != nil {
+		return nil, err
+	}
+
+	d.invalidateInfoLocked()
+
+	return response, nil
+}
+
 // GetPINRetries retrieves the number of PIN retries remaining for the device, and if it requires a power cycle
 // (after reaching the limit, you can reset remaining tries by re-connecting the token).
 func (d *Device) GetPINRetries(ctx context.Context) (uint, *bool, error) {
@@ -2213,6 +2237,55 @@ func (d *Device) EnableLongTouchForReset(ctx context.Context, pinUvAuthToken []b
 		ctx,
 		pinUvAuthProtocol,
 		pinUvAuthToken,
+	); err != nil {
+		return err
+	}
+
+	d.invalidateInfoLocked()
+
+	return nil
+}
+
+// VendorPrototypeConfig runs the vendor-defined authenticatorConfig command id.
+// Key 1 of params is reserved for id.
+func (d *Device) VendorPrototypeConfig(
+	ctx context.Context,
+	pinUvAuthToken []byte,
+	id protocol.VendorCommandID,
+	params map[uint64]any,
+) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if err := d.ensureInfoLocked(ctx); err != nil {
+		return err
+	}
+
+	const subCommand = protocol.ConfigSubCommandVendorPrototype
+	if err := validateAuthenticatorConfigCommand(d.info, subCommand); err != nil {
+		return err
+	}
+
+	// CTAP 2.3 PS § 6.11.3 (an empty list still means support):
+	// https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html#getinfo-vendorprototypeconfigcommands
+	if d.info.VendorPrototypeConfigCommands == nil {
+		return &ErrorWithMessage{Err: ErrNotSupported, Message: "device doesn't support vendorPrototype"}
+	}
+
+	pinUvAuthProtocol, err := d.pinUvAuthProtocolForRequest(
+		pinUvAuthToken,
+		configAuthorizationRequired(d.info, subCommand),
+	)
+	if err != nil {
+		return err
+	}
+
+	if err := d.ctapClient.VendorPrototypeConfig(
+		ctx,
+		pinUvAuthProtocol,
+		pinUvAuthToken,
+		id,
+		params,
 	); err != nil {
 		return err
 	}

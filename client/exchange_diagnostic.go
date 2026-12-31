@@ -13,14 +13,21 @@ import (
 )
 
 func (cl *Client) exchange(ctx context.Context, data []byte) (ctaptransport.CBORResponse, error) {
-	if cl.diagnosticSink == nil {
-		return cl.transport.CBOR(ctx, data)
-	}
+	return cl.send(ctx, data, false)
+}
 
+func (cl *Client) send(ctx context.Context, data []byte, vendor bool) (ctaptransport.CBORResponse, error) {
 	started := time.Now()
 	response, err := cl.transport.CBOR(ctx, data)
 	duration := time.Since(started)
-	cl.emitDiagnostic(ctx, started, duration, data, response, err)
+
+	if ctapErr, ok := errors.AsType[*ctaptransport.CTAPError](err); ok {
+		ctapErr.Vendor = vendor
+	}
+
+	if cl.diagnosticSink != nil {
+		cl.emitDiagnostic(ctx, started, duration, data, vendor, response, err)
+	}
 
 	return response, err
 }
@@ -30,12 +37,18 @@ func (cl *Client) emitDiagnostic(
 	started time.Time,
 	duration time.Duration,
 	data []byte,
+	vendor bool,
 	response ctaptransport.CBORResponse,
 	err error,
 ) {
 	command := protocol.Command(data[0])
 	requestBody := data[1:]
-	requestSchema, responseSchema := exchangeSchemas(command)
+
+	var requestSchema, responseSchema diagnosticMessageSchema
+	if !vendor {
+		requestSchema, responseSchema = exchangeSchemas(command)
+	}
+
 	request, subCommand := renderDiagnostic(cl.decMode, cl.encMode, requestBody, requestSchema)
 	responseDiagnostic, _ := renderDiagnostic(cl.decMode, cl.encMode, response.Data, responseSchema)
 
