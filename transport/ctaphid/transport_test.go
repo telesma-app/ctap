@@ -7,6 +7,7 @@ import (
 	"io"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/telesma-app/ctap/protocol"
@@ -523,6 +524,36 @@ func TestTransportCBORCancellationRequiresTerminalResponse(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTransportCBORCancellationIsBoundedWhenDeviceIgnoresCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dev := newBlockingDevice()
+		dev.writes = make(chan []byte, 2) // the request and CANCEL
+		transport := newTestTransport(dev, transportTestCID)
+
+		const deadline = 50 * time.Millisecond
+
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		defer cancel()
+
+		started := time.Now()
+		_, err := transport.CBOR(ctx, []byte{byte(protocol.AuthenticatorSelection)})
+
+		if got, want := time.Since(started), deadline+cancelDrainTimeout; got != want {
+			t.Errorf("CBOR returned after %v, want %v", got, want)
+		}
+
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("CBOR = %v, want context.DeadlineExceeded", err)
+		}
+
+		if _, ok := errors.AsType[*ctaptransport.DeviceInvalidatedError](err); !ok {
+			t.Errorf("CBOR = %v, want DeviceInvalidatedError", err)
+		}
+
+		receive(t, transport.device.stopped, "invalidated channel reader is still running")
+	})
 }
 
 func TestTransportCBORPreservesReadError(t *testing.T) {

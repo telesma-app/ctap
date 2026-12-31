@@ -34,6 +34,7 @@ var _ ctaptransport.Device = (*Transport)(nil)
 const (
 	channelBusyRetryDelay = 100 * time.Millisecond
 	closeCancelTimeout    = 250 * time.Millisecond
+	cancelDrainTimeout    = 2 * time.Second
 )
 
 func retryChannelBusy[T any](ctx context.Context, operation func() (T, error)) (T, error) {
@@ -136,7 +137,10 @@ func (t *Transport) exchangeCBOR(ctx context.Context, data []byte) (ctaptranspor
 	}
 
 	// CANCEL has no reply; drain the original command before reusing the channel.
-	cancelCtx := context.WithoutCancel(ctx)
+	// A device may ignore CANCEL.
+	cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), cancelDrainTimeout)
+	defer stop()
+
 	if cancelErr := t.Cancel(cancelCtx); cancelErr == nil {
 		_, drainErr := readCBORResponse(cancelCtx, t.device, t.init.CID, command)
 
