@@ -127,7 +127,6 @@ jobs:
       USBIP_VERSION: 0.9.8.1
       USBIP_SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
       RSK_EMU_ZIP_SHA256: 1a397cb4a1691f9ae26ce9ca382a38c547293222449892da195640578a9fef81
-      RSK_EMU_HOME: ${{ runner.temp }}\rsk-emu-home
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,6 +169,8 @@ jobs:
       - name: Start the emulated key
         run: |
           $ErrorActionPreference = 'Stop'
+          $env:RSK_EMU_HOME = Join-Path $env:RUNNER_TEMP 'rsk-emu-home'
+          "RSK_EMU_HOME=$env:RSK_EMU_HOME" >> $env:GITHUB_ENV
           New-Item -ItemType Directory -Force $env:RSK_EMU_HOME | Out-Null
           # The launcher's output goes to a file: a pipe it keeps open would hang the step.
           $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
