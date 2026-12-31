@@ -14,24 +14,37 @@ import (
 	"github.com/telesma-app/ctap/cose"
 	"github.com/telesma-app/ctap/credential"
 	"github.com/telesma-app/ctap/protocol"
+	"github.com/telesma-app/ctap/webauthn"
 )
 
 const (
 	emulatorRPID = "example.test"
-	// emulatorPIN is synthetic. It is only ever set on a throwaway emulated key.
-	emulatorPIN = "135790"
+	// The PINs are synthetic. They are only ever set on a throwaway emulated key.
+	emulatorPIN        = "135790"
+	emulatorChangedPIN = "24680135"
 )
+
+// emulatorKey is the emulated authenticator under test. pin is empty until the
+// test sets a PIN and follows every later change.
+type emulatorKey struct {
+	ctx    context.Context //nolint:containedctx // One context spans the whole sequential scenario.
+	device *ctapauthenticator.Device
+	pin    string
+}
 
 // TestEmulator drives a blank emulated authenticator through the real hidraw
 // path. It changes device state, so it runs only against the HID node named by
 // CTAP_EMULATOR_HID and never enumerates other authenticators.
+//
+// The subtests share one key and depend on the state the earlier ones leave,
+// so they run in order and reset comes last.
 func TestEmulator(t *testing.T) {
 	path := os.Getenv("CTAP_EMULATOR_HID")
 	if path == "" {
 		t.Skip("set CTAP_EMULATOR_HID to the HID node of a blank emulated authenticator")
 	}
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 
 	transport, err := ctaphidbackend.Open(ctx, path)
@@ -52,10 +65,8 @@ func TestEmulator(t *testing.T) {
 		}
 	})
 
-	info, err := device.GetInfo(ctx)
-	if err != nil {
-		t.Fatalf("getInfo: %v", err)
-	}
+	key := &emulatorKey{ctx: ctx, device: device}
+	info := key.info(t)
 
 	if len(info.Versions) == 0 {
 		t.Fatal("getInfo reported no versions")
@@ -79,55 +90,21 @@ func TestEmulator(t *testing.T) {
 	})
 
 	t.Run("register and sign in without PIN", func(t *testing.T) {
-		assertion := registerAndSignIn(ctx, t, device, noToken, false)
+		created := key.register(t, registration{rpID: emulatorRPID})
+		assertion := key.signIn(t, signIn{rpID: emulatorRPID, credential: created})
 
 		if !assertion.AuthData.Flags.UserPresent() {
 			t.Error("assertion does not report user presence")
 		}
 	})
 
-	t.Run("set PIN", func(t *testing.T) {
-		if err := device.SetPIN(ctx, emulatorPIN); err != nil {
-			t.Fatalf("setPIN: %v", err)
-		}
-
-		info, err := device.GetInfo(ctx)
-		if err != nil {
-			t.Fatalf("getInfo: %v", err)
-		}
-
-		if !info.Options[protocol.OptionClientPIN] {
-			t.Fatal("clientPin is still false after setPIN")
-		}
-
-		retries, _, err := device.GetPINRetries(ctx)
-		if err != nil {
-			t.Fatalf("getPINRetries: %v", err)
-		}
-
-		if retries == 0 {
-			t.Fatal("no PIN retries left on a fresh PIN")
-		}
-	})
+	if !t.Run("set PIN", key.testSetPIN) {
+		t.Fatal("the remaining scenarios need a PIN")
+	}
 
 	t.Run("register and sign in with PIN and a passkey", func(t *testing.T) {
-		if t.Failed() || !pinIsSet(ctx, t, device) {
-			t.Skip("the PIN was not set")
-		}
-
-		// The authenticator keeps one token at a time and clears its
-		// permissions after a command that collects user presence, so each
-		// command gets a token of its own.
-		pinToken := func(permission protocol.Permission) []byte {
-			token, err := device.GetPinUvAuthTokenUsingPIN(ctx, emulatorPIN, permission, emulatorRPID)
-			if err != nil {
-				t.Fatalf("get PIN token: %v", err)
-			}
-
-			return token
-		}
-
-		assertion := registerAndSignIn(ctx, t, device, pinToken, true)
+		created := key.register(t, registration{rpID: emulatorRPID, discoverable: true})
+		assertion := key.signIn(t, signIn{rpID: emulatorRPID, credential: created, discoverable: true})
 
 		if !assertion.AuthData.Flags.UserVerified() {
 			t.Error("assertion does not report user verification")
@@ -137,51 +114,109 @@ func TestEmulator(t *testing.T) {
 			t.Errorf("passkey assertion returned user %+v", assertion.User)
 		}
 	})
+
+	t.Run("selection", key.testSelection)
+	t.Run("credential management", key.testCredentialManagement)
+	t.Run("large blob array", key.testLargeBlobArray)
+	t.Run("largeBlob extension", key.testLargeBlobExtension)
+	t.Run("credProtect, credBlob and hmac-secret", key.testCredentialExtensions)
+	t.Run("prf", key.testPRF)
+	t.Run("post-quantum credentials", key.testPostQuantum)
+	t.Run("authenticator config", key.testConfig)
+	t.Run("change PIN", key.testChangePIN)
+	t.Run("reset", key.testReset)
 }
 
-func noToken(protocol.Permission) []byte { return nil }
-
-func pinIsSet(ctx context.Context, t *testing.T, device *ctapauthenticator.Device) bool {
+func (k *emulatorKey) info(t *testing.T) protocol.AuthenticatorGetInfoResponse {
 	t.Helper()
 
-	info, err := device.GetInfo(ctx)
+	info, err := k.device.GetInfo(k.ctx)
 	if err != nil {
 		t.Fatalf("getInfo: %v", err)
 	}
 
-	return info.Options[protocol.OptionClientPIN]
+	return info
 }
 
-// registerAndSignIn creates an ES256 credential, asserts it and verifies the
-// assertion signature with the public key returned at registration. With
-// discoverable set, the credential is a passkey and is found without an allow
-// list. token supplies the PIN/UV token for each command.
-func registerAndSignIn(
-	ctx context.Context,
-	t *testing.T,
-	device *ctapauthenticator.Device,
-	token func(protocol.Permission) []byte,
-	discoverable bool,
-) protocol.AuthenticatorGetAssertionResponse {
+// token returns a fresh PIN token, or nil while the key has no PIN.
+//
+// The authenticator keeps one token at a time and clears its permissions,
+// except large-blob write, after a command that collects user presence. Each
+// command therefore asks for a token of its own.
+func (k *emulatorKey) token(t *testing.T, permission protocol.Permission, rpID string) []byte {
 	t.Helper()
 
+	if k.pin == "" {
+		return nil
+	}
+
+	token, err := k.device.GetPinUvAuthTokenUsingPIN(k.ctx, k.pin, permission, rpID)
+	if err != nil {
+		t.Fatalf("get PIN token: %v", err)
+	}
+
+	return token
+}
+
+func (k *emulatorKey) testSetPIN(t *testing.T) {
+	if err := k.device.SetPIN(k.ctx, emulatorPIN); err != nil {
+		t.Fatalf("setPIN: %v", err)
+	}
+
+	k.pin = emulatorPIN
+
+	if !k.info(t).Options[protocol.OptionClientPIN] {
+		t.Fatal("clientPin is still false after setPIN")
+	}
+
+	retries, _, err := k.device.GetPINRetries(k.ctx)
+	if err != nil {
+		t.Fatalf("getPINRetries: %v", err)
+	}
+
+	if retries == 0 {
+		t.Fatal("no PIN retries left on a fresh PIN")
+	}
+}
+
+// registration describes one makeCredential request. The zero algorithm is
+// ES256 and the zero user is "emulator-user".
+type registration struct {
+	rpID         string
+	user         credential.PublicKeyCredentialUserEntity
+	algorithm    cose.Algorithm
+	discoverable bool
+	extensions   *webauthn.CreateAuthenticationExtensionsClientInputs
+}
+
+func (k *emulatorKey) register(t *testing.T, request registration) protocol.AuthenticatorMakeCredentialResponse {
+	t.Helper()
+
+	if request.user.ID == nil {
+		request.user = credential.PublicKeyCredentialUserEntity{ID: []byte("emulator-user"), Name: "emulator"}
+	}
+
+	if request.algorithm == 0 {
+		request.algorithm = cose.AlgorithmES256
+	}
+
 	var options map[protocol.Option]bool
-	if discoverable {
+	if request.discoverable {
 		options = map[protocol.Option]bool{protocol.OptionResidentKeys: true}
 	}
 
-	created, err := device.MakeCredential(
-		ctx,
-		token(protocol.PermissionMakeCredential),
+	created, err := k.device.MakeCredential(
+		k.ctx,
+		k.token(t, protocol.PermissionMakeCredential, request.rpID),
 		[]byte(`{"type":"webauthn.create"}`),
-		credential.PublicKeyCredentialRpEntity{ID: emulatorRPID, Name: "Emulator"},
-		credential.PublicKeyCredentialUserEntity{ID: []byte("emulator-user"), Name: "emulator"},
+		credential.PublicKeyCredentialRpEntity{ID: request.rpID, Name: "Emulator"},
+		request.user,
 		[]credential.PublicKeyCredentialParameters{{
 			Type:      credential.PublicKeyCredentialTypePublicKey,
-			Algorithm: cose.AlgorithmES256,
+			Algorithm: request.algorithm,
 		}},
 		nil,
-		nil,
+		request.extensions,
 		options,
 		0,
 		nil,
@@ -194,7 +229,30 @@ func registerAndSignIn(
 		t.Fatal("makeCredential returned no attested credential data")
 	}
 
-	attested := created.AuthData.AttestedCredentialData
+	if created.ExtensionOutputs == nil {
+		t.Fatal("makeCredential returned no extension outputs")
+	}
+
+	return created
+}
+
+// signIn describes one getAssertion request for a credential made by register.
+// A discoverable request sends no allow list. permission is added to the
+// getAssertion permission of the token.
+type signIn struct {
+	rpID         string
+	credential   protocol.AuthenticatorMakeCredentialResponse
+	discoverable bool
+	extensions   *webauthn.GetAuthenticationExtensionsClientInputs
+	permission   protocol.Permission
+}
+
+// signIn asserts the credential and verifies the signature with the public
+// key returned at registration.
+func (k *emulatorKey) signIn(t *testing.T, request signIn) protocol.AuthenticatorGetAssertionResponse {
+	t.Helper()
+
+	attested := request.credential.AuthData.AttestedCredentialData
 
 	publicKey, err := attested.CredentialPublicKey.PublicKey()
 	if err != nil {
@@ -207,18 +265,16 @@ func registerAndSignIn(
 	}
 
 	var allowList []credential.PublicKeyCredentialDescriptor
-	if !discoverable {
-		allowList = []credential.PublicKeyCredentialDescriptor{{
-			Type: credential.PublicKeyCredentialTypePublicKey,
-			ID:   attested.CredentialID,
-		}}
+	if !request.discoverable {
+		allowList = []credential.PublicKeyCredentialDescriptor{descriptor(request.credential)}
 	}
 
 	clientData := []byte(`{"type":"webauthn.get"}`)
+	token := k.token(t, protocol.PermissionGetAssertion|request.permission, request.rpID)
 
 	var assertions []protocol.AuthenticatorGetAssertionResponse
 
-	for assertion, err := range device.GetAssertion(ctx, token(protocol.PermissionGetAssertion), emulatorRPID, clientData, allowList, nil, nil) {
+	for assertion, err := range k.device.GetAssertion(k.ctx, token, request.rpID, clientData, allowList, request.extensions, nil) {
 		if err != nil {
 			t.Fatalf("getAssertion: %v", err)
 		}
@@ -235,6 +291,10 @@ func registerAndSignIn(
 		t.Fatal("getAssertion returned no parsed authenticator data")
 	}
 
+	if assertion.ExtensionOutputs == nil {
+		t.Fatal("getAssertion returned no extension outputs")
+	}
+
 	clientDataHash := sha256.Sum256(clientData)
 	message := append(slices.Clone(assertion.AuthDataRaw), clientDataHash[:]...)
 
@@ -243,4 +303,11 @@ func registerAndSignIn(
 	}
 
 	return assertion
+}
+
+func descriptor(created protocol.AuthenticatorMakeCredentialResponse) credential.PublicKeyCredentialDescriptor {
+	return credential.PublicKeyCredentialDescriptor{
+		Type: credential.PublicKeyCredentialTypePublicKey,
+		ID:   created.AuthData.AttestedCredentialData.CredentialID,
+	}
 }
