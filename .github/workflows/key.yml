@@ -273,7 +273,7 @@ jobs:
         run: |
           set -u
           log="$RUNNER_TEMP/rsk-emu-start.log"
-          rsk-emu start --name ctap-ci --auto --timeout 180 >"$log" 2>&1 &
+          rsk-emu start --name ctap-ci --auto --wait-pcsc --timeout 180 >"$log" 2>&1 &
           pid=$!
           for _ in $(seq 240); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
           if kill -0 "$pid" 2>/dev/null; then echo "rsk-emu start did not return"; kill "$pid"; cat "$log"; exit 1; fi
@@ -293,7 +293,11 @@ jobs:
           done
           jq '{ready, usb, hid, reader}' "$RUNNER_TEMP/status.json"
           [ -n "$hid" ] || { echo "the key did not become ready"; exit 1; }
-          CTAP_EMULATOR_HID="$hid" go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
+          reader=$(jq -r '.reader // empty' "$RUNNER_TEMP/status.json")
+          # rsk-emu prints the IORegistry entry ID in decimal; the hid package
+          # names a device by the same ID in hexadecimal.
+          hid=$(printf '%x' "$hid")
+          CTAP_EMULATOR_HID="$hid" CTAP_EMULATOR_READER="$reader" go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
 
       - name: Show the USB state
         if: always()
