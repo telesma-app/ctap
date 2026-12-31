@@ -222,3 +222,90 @@ jobs:
         if: always()
         continue-on-error: true
         run: rsk-emu stop ctap-ci
+
+  emulator-macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      RSK_EMU_VERSION: v0.1.2
+      RSK_EMU_DMG_SHA256: 2dbddce9a791db4301697e5b3e696b846bed8beae1bf9b1cb256d9b7bcffd1e4
+      MACUSBIP_VERSION: 0.1.58
+      MACUSBIP_SHA256: 8e385bbdcaac65d98fe84c6edc20785a89d20860ab6d4564cc24743db531fcc7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install the USB/IP client
+        run: |
+          set -eu
+          sw_vers
+          pkg="$RUNNER_TEMP/MacUSBIP.pkg"
+          curl -fsSL -o "$pkg" "https://github.com/tarekwasfy01/MacUSBIP/releases/download/v$MACUSBIP_VERSION/MacUSBIP-$MACUSBIP_VERSION.pkg"
+          echo "$MACUSBIP_SHA256  $pkg" | shasum -a 256 -c -
+          pkgutil --check-signature "$pkg" | head -8
+          sudo installer -pkg "$pkg" -target /
+          ls -la "/Applications/USBIP Client.app/Contents/MacOS"
+          "/Applications/USBIP Client.app/Contents/MacOS/USBIPMac" --usbip-cli help | head -40 || true
+
+      - name: Install rsk-emu
+        run: |
+          set -eu
+          dmg="$RUNNER_TEMP/rsk-emu.dmg"
+          curl -fsSL -o "$dmg" "https://github.com/RS-Key/rsk-emu/releases/download/$RSK_EMU_VERSION/rsk-emu-$RSK_EMU_VERSION-macos-arm64.dmg"
+          echo "$RSK_EMU_DMG_SHA256  $dmg" | shasum -a 256 -c -
+          mnt="$RUNNER_TEMP/rsk-emu-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          ls -la "$mnt"
+          cp -R "$mnt/RS-Key Emulator.app" /Applications/
+          hdiutil detach "$mnt"
+          echo "/Applications/RS-Key Emulator.app/Contents/MacOS" >> "$GITHUB_PATH"
+          "/Applications/RS-Key Emulator.app/Contents/MacOS/rsk-emu" --version
+
+      - name: Check the USB/IP host
+        run: rsk-emu doctor --json | jq '{host, diagnosis}'
+
+      - name: Start the emulated key
+        run: |
+          set -u
+          log="$RUNNER_TEMP/rsk-emu-start.log"
+          rsk-emu start --name ctap-ci --auto --timeout 180 >"$log" 2>&1 &
+          pid=$!
+          for _ in $(seq 240); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$pid" 2>/dev/null; then echo "rsk-emu start did not return"; kill "$pid"; cat "$log"; exit 1; fi
+          wait "$pid"; code=$?
+          cut -c1-600 "$log"
+          exit "$code"
+
+      - name: Test against the emulator
+        run: |
+          set -eu
+          hid=
+          for _ in $(seq 60); do
+            rsk-emu status ctap-ci --json >"$RUNNER_TEMP/status.json" || true
+            hid=$(jq -r 'select(.ready == true) | .hid // empty' "$RUNNER_TEMP/status.json")
+            [ -z "$hid" ] || break
+            sleep 1
+          done
+          jq '{ready, usb, hid, reader}' "$RUNNER_TEMP/status.json"
+          [ -n "$hid" ] || { echo "the key did not become ready"; exit 1; }
+          CTAP_EMULATOR_HID="$hid" go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
+
+      - name: Show the USB state
+        if: always()
+        continue-on-error: true
+        run: |
+          rsk-emu status ctap-ci --json | jq '{ready, usb, host, hid, reader, attachment}' || true
+          ioreg -p IOUSB -w 0 | grep -i -F 'RS-Key' || echo "no RS-Key in IOUSB"
+          system_profiler SPUSBHostDataType 2>/dev/null | head -40 || true
+          "/Applications/USBIP Client.app/Contents/MacOS/USBIPMac" --usbip-cli logs 2>&1 | tail -40 || true
+          systemextensionsctl list 2>&1 | head -20 || true
+
+      - name: Stop the emulated key
+        if: always()
+        continue-on-error: true
+        run: rsk-emu stop ctap-ci
