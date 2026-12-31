@@ -71,7 +71,7 @@ func TestEmulator(t *testing.T) {
 	})
 
 	t.Run("register and sign in without PIN", func(t *testing.T) {
-		assertion := registerAndSignIn(ctx, t, device, nil, nil, false)
+		assertion := registerAndSignIn(ctx, t, device, nil, false)
 
 		if !assertion.AuthData.Flags.UserPresent() {
 			t.Error("assertion does not report user presence")
@@ -107,17 +107,19 @@ func TestEmulator(t *testing.T) {
 			t.Skip("the PIN was not set")
 		}
 
-		makeToken, err := device.GetPinUvAuthTokenUsingPIN(ctx, emulatorPIN, protocol.PermissionMakeCredential, emulatorRPID)
+		// A new token invalidates the previous one, so one token carries both
+		// permissions.
+		token, err := device.GetPinUvAuthTokenUsingPIN(
+			ctx,
+			emulatorPIN,
+			protocol.PermissionMakeCredential|protocol.PermissionGetAssertion,
+			emulatorRPID,
+		)
 		if err != nil {
-			t.Fatalf("get makeCredential token: %v", err)
+			t.Fatalf("get PIN token: %v", err)
 		}
 
-		getToken, err := device.GetPinUvAuthTokenUsingPIN(ctx, emulatorPIN, protocol.PermissionGetAssertion, emulatorRPID)
-		if err != nil {
-			t.Fatalf("get getAssertion token: %v", err)
-		}
-
-		assertion := registerAndSignIn(ctx, t, device, makeToken, getToken, true)
+		assertion := registerAndSignIn(ctx, t, device, token, true)
 
 		if !assertion.AuthData.Flags.UserVerified() {
 			t.Error("assertion does not report user verification")
@@ -148,7 +150,7 @@ func registerAndSignIn(
 	ctx context.Context,
 	t *testing.T,
 	device *ctapauthenticator.Device,
-	makeToken, getToken []byte,
+	token []byte,
 	discoverable bool,
 ) protocol.AuthenticatorGetAssertionResponse {
 	t.Helper()
@@ -160,7 +162,7 @@ func registerAndSignIn(
 
 	created, err := device.MakeCredential(
 		ctx,
-		makeToken,
+		token,
 		[]byte(`{"type":"webauthn.create"}`),
 		credential.PublicKeyCredentialRpEntity{ID: emulatorRPID, Name: "Emulator"},
 		credential.PublicKeyCredentialUserEntity{ID: []byte("emulator-user"), Name: "emulator"},
@@ -206,7 +208,7 @@ func registerAndSignIn(
 
 	var assertions []protocol.AuthenticatorGetAssertionResponse
 
-	for assertion, err := range device.GetAssertion(ctx, getToken, emulatorRPID, clientData, allowList, nil, nil) {
+	for assertion, err := range device.GetAssertion(ctx, token, emulatorRPID, clientData, allowList, nil, nil) {
 		if err != nil {
 			t.Fatalf("getAssertion: %v", err)
 		}

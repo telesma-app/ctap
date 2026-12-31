@@ -98,7 +98,8 @@ The script starts a fresh key with automatic presence confirmation, waits for
 it, runs the test and stops the key. It keeps the key store under `runs/`,
 which Git ignores. If `usbip` needs non-interactive sudo, set
 `RSK_EMU_START_FLAGS=--sudo-usbip`. The `emulator` job in
-`.github/workflows/go.yml` runs the same script on every push and pull request.
+`.github/workflows/key.yml` runs the same script on every push to `master` and
+every pull request.
 
 ## Opt-in BLE hardware test
 
