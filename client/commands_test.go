@@ -1657,6 +1657,38 @@ func TestEnableLongTouchForResetRequestShape(t *testing.T) {
 	})
 }
 
+func TestGetTokenRejectsWrongLengthFromDevice(t *testing.T) {
+	const two = protocol.PinUvAuthProtocolTwo
+
+	keyAgreement := testKeyAgreement(t)
+
+	for name, get := range map[string]func(*Client) ([]byte, error){
+		"PIN": func(cl *Client) ([]byte, error) {
+			return cl.GetPinToken(t.Context(), two, keyAgreement, "1234")
+		},
+		"PIN with permissions": func(cl *Client) ([]byte, error) {
+			return cl.GetPinUvAuthTokenUsingPinWithPermissions(
+				t.Context(), two, keyAgreement, "1234", protocol.PermissionAuthenticatorConfiguration, "",
+			)
+		},
+		"UV with permissions": func(cl *Client) ([]byte, error) {
+			return cl.GetPinUvAuthTokenUsingUvWithPermissions(
+				t.Context(), two, keyAgreement, protocol.PermissionAuthenticatorConfiguration, "",
+			)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The IV and one block decrypt to a 16-byte token.
+			response := encodeCBOR(t, protocol.AuthenticatorClientPINResponse{PinUvAuthToken: make([]byte, 32)})
+
+			token, err := get(newTestClient(t, testhid.NewCBORDevice(t, testCID, response)))
+			if err == nil {
+				t.Fatalf("got a %d-byte token, want an error", len(token))
+			}
+		})
+	}
+}
+
 func TestProtectedCommandsRejectInvalidTokenBeforeTransport(t *testing.T) {
 	t.Run("BioEnrollment", func(t *testing.T) {
 		fake := testhid.NewCBORDevice(t, testCID)

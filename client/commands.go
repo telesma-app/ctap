@@ -416,6 +416,25 @@ func encryptPINHash(
 	return pinProtocol.Encrypt(sharedSecret, pinHash[:16])
 }
 
+// decryptPinUvAuthToken also checks the length, which the authenticator chooses.
+func decryptPinUvAuthToken(
+	pinProtocol *crypto.PinUvAuthProtocol,
+	sharedSecret []byte,
+	ciphertext []byte,
+) ([]byte, error) {
+	token, err := pinProtocol.Decrypt(sharedSecret, ciphertext)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := pinvalidation.ValidateUvAuthToken(pinProtocol.Number, token); err != nil {
+		clear(token)
+		return nil, err
+	}
+
+	return token, nil
+}
+
 func (cl *Client) SetPIN(
 	ctx context.Context,
 	pinUvAuthProtocol protocol.PinUvAuthProtocol,
@@ -586,12 +605,7 @@ func (cl *Client) GetPinToken(
 		return nil, err
 	}
 
-	pinUvAuthToken, err := pinProtocol.Decrypt(sharedSecret, resp.PinUvAuthToken)
-	if err != nil {
-		return nil, err
-	}
-
-	return pinUvAuthToken, nil
+	return decryptPinUvAuthToken(pinProtocol, sharedSecret, resp.PinUvAuthToken)
 }
 
 // GetPinUvAuthTokenUsingPinWithPermissions gets a PIN token with scoped permissions.
@@ -648,12 +662,7 @@ func (cl *Client) GetPinUvAuthTokenUsingPinWithPermissions(
 		return nil, err
 	}
 
-	pinUvAuthToken, err := pinProtocol.Decrypt(sharedSecret, resp.PinUvAuthToken)
-	if err != nil {
-		return nil, err
-	}
-
-	return pinUvAuthToken, nil
+	return decryptPinUvAuthToken(pinProtocol, sharedSecret, resp.PinUvAuthToken)
 }
 
 // GetPinUvAuthTokenUsingUv gets a legacy FIDO_2_1_PRE UV token using protocol 1.
@@ -722,12 +731,7 @@ func (cl *Client) getPinUvAuthTokenUsingUv(
 		return nil, err
 	}
 
-	pinUvAuthToken, err := pinProtocol.Decrypt(sharedSecret, resp.PinUvAuthToken)
-	if err != nil {
-		return nil, err
-	}
-
-	return pinUvAuthToken, nil
+	return decryptPinUvAuthToken(pinProtocol, sharedSecret, resp.PinUvAuthToken)
 }
 
 // Reset sends authenticatorReset.
