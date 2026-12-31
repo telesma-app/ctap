@@ -3,6 +3,7 @@ package hid_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"os"
 	"slices"
 	"testing"
@@ -58,6 +59,13 @@ func TestEmulator(t *testing.T) {
 
 	if len(info.Versions) == 0 {
 		t.Fatal("getInfo reported no versions")
+	}
+
+	// The log shows which commands and extensions this key can exercise.
+	if encoded, err := json.MarshalIndent(info, "", "  "); err != nil {
+		t.Errorf("encode getInfo: %v", err)
+	} else {
+		t.Logf("getInfo:\n%s", encoded)
 	}
 
 	if info.Options[protocol.OptionClientPIN] {
