@@ -3,6 +3,10 @@ package transport
 //go:generate go tool stringer -type=StatusCode -output=status_string.go
 type StatusCode byte
 
+func (s StatusCode) Error() string {
+	return s.String()
+}
+
 const (
 	CTAP2_OK                          StatusCode = 0x00
 	CTAP1_ERR_INVALID_COMMAND         StatusCode = 0x01

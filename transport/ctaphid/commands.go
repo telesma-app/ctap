@@ -38,10 +38,17 @@ func CBOR(ctx context.Context, dev Device, cid ChannelID, data []byte) (transpor
 		return transport.CBORResponse{}, err
 	}
 
-	return readCBORResponse(ctx, dev, cid, command)
+	return readCBORResponse(ctx, dev, cid, command, transport.KeepaliveNotifier(ctx))
 }
 
-func readCBORResponse(ctx context.Context, dev Device, cid ChannelID, command protocol.Command) (transport.CBORResponse, error) {
+// keepalive may be nil.
+func readCBORResponse(
+	ctx context.Context,
+	dev Device,
+	cid ChannelID,
+	command protocol.Command,
+	keepalive func(transport.KeepaliveStatus),
+) (transport.CBORResponse, error) {
 	bound := ghid.WithContext(ctx, dev)
 
 	for {
@@ -67,6 +74,10 @@ func readCBORResponse(ctx context.Context, dev Device, cid ChannelID, command pr
 
 			return transport.CBORResponse{}, &ErrorResponse{ErrorCode: Error(p.data[0])}
 		case CTAPHID_KEEPALIVE:
+			if keepalive != nil && len(p.data) > 0 {
+				keepalive(transport.KeepaliveStatus(p.data[0]))
+			}
+
 			continue
 		default:
 			return transport.CBORResponse{}, ErrUnexpectedCommand

@@ -28,7 +28,8 @@ func WithEncMode(encMode cbor.EncMode) Option {
 }
 
 // WithDecMode configures decoding of CBOR responses received from an
-// authenticator.  The default decoder rejects invalid UTF-8 text strings.
+// authenticator. The default decoder accepts invalid UTF-8 text strings:
+// authenticators may truncate names mid-character.
 func WithDecMode(decMode cbor.DecMode) Option {
 	return func(opts *Options) {
 		opts.DecMode = decMode

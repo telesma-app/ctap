@@ -271,8 +271,10 @@ func (t *Transport) exchange(ctx context.Context, command Command, data []byte) 
 
 	result := make(chan exchangeResult, 1)
 
+	keepalive := ctaptransport.KeepaliveNotifier(ctx)
+
 	go func() {
-		response, err := t.readResponse(command)
+		response, err := t.readResponse(command, keepalive)
 		result <- exchangeResult{frame: response, err: err}
 	}()
 
@@ -318,7 +320,10 @@ func (t *Transport) cancelAndDrain(
 	}
 }
 
-func (t *Transport) readResponse(command Command) (responseFrame, error) {
+func (t *Transport) readResponse(
+	command Command,
+	keepalive func(ctaptransport.KeepaliveStatus),
+) (responseFrame, error) {
 	var assembler responseFrameAssembler
 
 	for {
@@ -341,6 +346,8 @@ func (t *Transport) readResponse(command Command) (responseFrame, error) {
 			if len(response.data) != keepaliveDataLength {
 				return responseFrame{}, ErrInvalidFrame
 			}
+
+			keepalive(ctaptransport.KeepaliveStatus(response.data[0]))
 
 			continue
 		case ERROR:

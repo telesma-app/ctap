@@ -3,7 +3,6 @@ package transport
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 
@@ -40,8 +39,9 @@ func (e *CTAPError) Error() string {
 	return e.Command.String() + " failed (" + e.StatusCode.String() + ")"
 }
 
+// Unwrap returns the status code as an errors.Is target.
 func (e *CTAPError) Unwrap() error {
-	return errors.New(e.StatusCode.String())
+	return e.StatusCode
 }
 
 // IOOperation identifies the underlying transport operation which failed.

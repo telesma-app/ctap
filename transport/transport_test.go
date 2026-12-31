@@ -123,3 +123,17 @@ func TestStatusCodeName(t *testing.T) {
 		}
 	}
 }
+
+func TestCTAPErrorMatchesItsStatusCode(t *testing.T) {
+	_, err := ValidateCBORResponse(protocol.AuthenticatorClientPIN, CBORResponse{
+		StatusCode: CTAP2_ERR_PIN_INVALID,
+	})
+
+	if !errors.Is(err, CTAP2_ERR_PIN_INVALID) {
+		t.Errorf("error %v does not match its status code", err)
+	}
+
+	if errors.Is(err, CTAP2_ERR_PIN_BLOCKED) {
+		t.Errorf("error %v matches another status code", err)
+	}
+}
