@@ -68,4 +68,15 @@ jobs:
       - name: Test against the emulator
         env:
           RSK_EMU_START_FLAGS: --sudo-usbip
+          CTAP_COVERDIR: ${{ runner.temp }}/coverage/emulator
         run: scripts/emulator-test.sh -v
+
+      - name: Collect unit test coverage
+        run: |
+          mkdir -p "$RUNNER_TEMP/coverage/unit"
+          go test -count=1 -cover -coverpkg=./... ./... -args "-test.gocoverdir=$RUNNER_TEMP/coverage/unit"
+
+      - name: Summarize coverage
+        run: |
+          scripts/coverage-summary.sh "$RUNNER_TEMP/coverage/unit" "$RUNNER_TEMP/coverage/emulator" |
+            tee -a "$GITHUB_STEP_SUMMARY"

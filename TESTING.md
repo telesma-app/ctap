@@ -101,6 +101,10 @@ which Git ignores. If `usbip` needs non-interactive sudo, set
 `.github/workflows/key.yml` runs the same script on every push to `master` and
 every pull request.
 
+With `CTAP_COVERDIR` set, the script leaves coverage data for the whole module
+in that directory. `scripts/coverage-summary.sh` merges it with data from the
+unit tests and prints both totals; the job writes that table to its summary.
+
 ## Opt-in BLE hardware test
 
 The BLE hardware test is excluded from normal runs. On macOS, grant Bluetooth

@@ -4,7 +4,7 @@
 # Needs rsk-emu, jq, the usbip client and the vhci_hcd module, plus read/write
 # access to the key's hidraw node. Extra `rsk-emu start` flags go in
 # RSK_EMU_START_FLAGS (for example --sudo-usbip); extra arguments go to
-# `go test`. See TESTING.md.
+# `go test`. CTAP_COVERDIR collects coverage data. See TESTING.md.
 set -eu
 umask 077
 
@@ -59,4 +59,14 @@ if [ ! -r "$hid" ] || [ ! -w "$hid" ]; then
 fi
 
 cd "$root"
-CTAP_EMULATOR_HID="$hid" go test -count=1 -run '^TestEmulator$' "$@" ./backend/hid
+
+# With CTAP_COVERDIR set, the run leaves coverage data for the whole module
+# there, in the format `go tool covdata` reads.
+if [ -n "${CTAP_COVERDIR:-}" ]; then
+	mkdir -p "$CTAP_COVERDIR"
+	set -- "$@" -cover -coverpkg=./... ./backend/hid -args "-test.gocoverdir=$CTAP_COVERDIR"
+else
+	set -- "$@" ./backend/hid
+fi
+
+CTAP_EMULATOR_HID="$hid" go test -count=1 -run '^TestEmulator$' "$@"
