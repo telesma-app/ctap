@@ -32,6 +32,8 @@ type emulatorKey struct {
 	ctx    context.Context //nolint:containedctx // One context spans the whole sequential scenario.
 	device *ctapauthenticator.Device
 	pin    string
+	// smartCard is set when the key is reached through PC/SC.
+	smartCard bool
 }
 
 // TestEmulatorHID drives a blank emulated authenticator through the real
@@ -93,7 +95,9 @@ func TestEmulatorPCSC(t *testing.T) {
 		t.Fatalf("open %s: %v", reader, err)
 	}
 
-	newEmulatorKey(ctx, t, transport).runScenarios(t)
+	key := newEmulatorKey(ctx, t, transport)
+	key.smartCard = true
+	key.runScenarios(t)
 }
 
 // newEmulatorKey takes ownership of transport and refuses a key that already

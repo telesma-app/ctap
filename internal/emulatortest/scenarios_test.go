@@ -364,6 +364,12 @@ func (k *emulatorKey) testPRF(t *testing.T) {
 // testPostQuantum registers and asserts ML-DSA credentials. The key accepts
 // these algorithms even where getInfo does not list them.
 func (k *emulatorKey) testPostQuantum(t *testing.T) {
+	// The key builds a CCID response in 3072 bytes, and an ML-DSA attestation
+	// does not fit.
+	if k.smartCard {
+		t.Skip("the key serves ML-DSA credentials over CTAPHID only")
+	}
+
 	for _, test := range []struct {
 		name      string
 		algorithm cose.Algorithm
