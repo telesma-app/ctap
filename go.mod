@@ -13,7 +13,7 @@ require (
 	github.com/telesma-app/ble v0.2.1
 	github.com/telesma-app/hid v0.16.3
 	github.com/telesma-app/iso7816 v0.7.2
-	github.com/telesma-app/pcsc v0.10.2
+	github.com/telesma-app/pcsc v0.10.3
 	github.com/telesma-app/windows-proxy v0.7.1
 	golang.org/x/text v0.45.0
 )

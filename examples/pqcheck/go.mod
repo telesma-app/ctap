@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/telesma-app/ctap v0.54.0
 	github.com/telesma-app/hid v0.16.3
-	github.com/telesma-app/pcsc v0.10.2
+	github.com/telesma-app/pcsc v0.10.3
 )
 
 require (

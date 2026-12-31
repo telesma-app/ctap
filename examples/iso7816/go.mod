@@ -11,7 +11,7 @@ require (
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
 	github.com/telesma-app/hid v0.16.3 // indirect
 	github.com/telesma-app/iso7816 v0.7.2 // indirect
-	github.com/telesma-app/pcsc v0.10.2 // indirect
+	github.com/telesma-app/pcsc v0.10.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

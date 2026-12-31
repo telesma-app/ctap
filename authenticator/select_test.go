@@ -77,6 +77,57 @@ func TestSelectReturnsConfirmedDeviceAndClosesOthers(t *testing.T) {
 	}
 }
 
+func TestSelectKeepsConfirmedDeviceWhenAnotherFailsToClose(t *testing.T) {
+	confirmed := make(chan struct{})
+	close(confirmed)
+
+	unplugged := newSelectionTransport(t, nil, nil)
+	unplugged.closeErr = errors.New("unplugged")
+	chosen := newSelectionTransport(t, confirmed, nil)
+
+	selected, err := Select(t.Context(), transportEnumerator(unplugged, chosen))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got, want := selected.transport, chosen; got != want {
+		t.Errorf("got pointer %p, want %p", got, want)
+	}
+
+	if chosen.closed.Load() {
+		t.Error("the chosen device was closed")
+	}
+}
+
+func TestSelectWaitsForTouchWithoutAuthenticatorSelection(t *testing.T) {
+	for name, versions := range map[string]protocol.Versions{
+		"FIDO 2.0":         {protocol.U2F_V2, protocol.FIDO_2_0},
+		"FIDO 2.1 preview": {protocol.U2F_V2, protocol.FIDO_2_0, protocol.FIDO_2_1_PRE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			confirmed := make(chan struct{})
+			close(confirmed)
+
+			modern := newSelectionTransport(t, nil, nil)
+			legacy := newSelectionTransport(t, confirmed, &ctaptransport.CTAPError{
+				Command:    protocol.AuthenticatorMakeCredential,
+				StatusCode: ctaptransport.CTAP2_ERR_PIN_NOT_SET,
+			})
+			legacy.info = encodeCBOR(t, protocol.AuthenticatorGetInfoResponse{Versions: versions})
+			legacy.touchCommand = protocol.AuthenticatorMakeCredential
+
+			selected, err := Select(t.Context(), transportEnumerator(modern, legacy))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if got, want := selected.transport, legacy; got != want {
+				t.Errorf("got pointer %p, want %p", got, want)
+			}
+		})
+	}
+}
+
 func TestSelectContinuesAfterCandidateError(t *testing.T) {
 	wantErr := errors.New("candidate unavailable")
 	transport := newSelectionTransport(t, nil, nil)
@@ -133,8 +184,10 @@ func transportEnumerator(transports ...ctaptransport.Device) backend.Enumerator 
 type selectionTransport struct {
 	info              []byte
 	infoErr           error
+	touchCommand      protocol.Command
 	ready             <-chan struct{}
 	resultErr         error
+	closeErr          error
 	closeOnce         sync.Once
 	selectionCallOnce sync.Once
 	close             chan struct{}
@@ -154,6 +207,7 @@ func newSelectionTransport(
 		info: encodeCBOR(t, protocol.AuthenticatorGetInfoResponse{
 			Versions: protocol.Versions{protocol.FIDO_2_1},
 		}),
+		touchCommand:     protocol.AuthenticatorSelection,
 		ready:            ready,
 		resultErr:        resultErr,
 		close:            make(chan struct{}),
@@ -175,7 +229,7 @@ func (t *selectionTransport) CBOR(
 			Data:       t.info,
 		}, t.infoErr
 
-	case protocol.AuthenticatorSelection:
+	case t.touchCommand:
 		t.selectionCalled.Store(true)
 		t.selectionCallOnce.Do(func() { close(t.selectionStarted) })
 
@@ -199,7 +253,7 @@ func (t *selectionTransport) Close() error {
 		close(t.close)
 	})
 
-	return nil
+	return t.closeErr
 }
 
 func receive[T any](t testing.TB, ch <-chan T, message string) T {
@@ -214,70 +268,5 @@ func receive[T any](t testing.TB, ch <-chan T, message string) T {
 		var zero T
 
 		return zero
-	}
-}
-
-func TestSingleReturnsOnlyDevice(t *testing.T) {
-	wantErr := errors.New("candidate unavailable")
-	transport := newSelectionTransport(t, nil, nil)
-	enumerate := func(context.Context) iter.Seq2[ctaptransport.Device, error] {
-		return func(yield func(ctaptransport.Device, error) bool) {
-			if yield(nil, wantErr) {
-				yield(transport, nil)
-			}
-		}
-	}
-
-	selected, err := Single(t.Context(), enumerate)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if got, want := selected.transport, transport; got != want {
-		t.Errorf("got pointer %p, want %p", got, want)
-	}
-
-	if got := transport.closed.Load(); got {
-		t.Errorf("got true, want false")
-	}
-}
-
-func TestSingleRejectsSeveralDevicesWithoutSelection(t *testing.T) {
-	first := newSelectionTransport(t, nil, nil)
-	second := newSelectionTransport(t, nil, nil)
-
-	selected, err := Single(t.Context(), transportEnumerator(first, second))
-
-	if !errors.Is(err, ErrMultipleAuthenticators) {
-		t.Fatalf("got error %v, want ErrMultipleAuthenticators", err)
-	}
-
-	if selected != nil {
-		t.Errorf("got device %p, want nil", selected)
-	}
-
-	for _, transport := range []*selectionTransport{first, second} {
-		if got := transport.selectionCalled.Load(); got {
-			t.Errorf("got true, want false")
-		}
-
-		if got := transport.closed.Load(); !got {
-			t.Errorf("got false, want true")
-		}
-	}
-}
-
-func TestSingleReportsCandidateErrorsWithoutDevices(t *testing.T) {
-	wantErr := errors.New("candidate unavailable")
-	enumerate := func(context.Context) iter.Seq2[ctaptransport.Device, error] {
-		return func(yield func(ctaptransport.Device, error) bool) {
-			yield(nil, wantErr)
-		}
-	}
-
-	_, err := Single(t.Context(), enumerate)
-
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("got error %v, want %v", err, wantErr)
 	}
 }

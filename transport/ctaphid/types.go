@@ -45,19 +45,19 @@ type InitResponse struct {
 	CapabilityFlags                  byte
 }
 
-func (r *InitResponse) ImplementsWink() bool {
+func (r InitResponse) ImplementsWink() bool {
 	return r.CapabilityFlags&byte(CAPABILITY_WINK) != 0
 }
 
-func (r *InitResponse) ImplementsLock() bool {
+func (r InitResponse) ImplementsLock() bool {
 	return r.CapabilityFlags&byte(CAPABILITY_LOCK) != 0
 }
 
-func (r *InitResponse) ImplementsCBOR() bool {
+func (r InitResponse) ImplementsCBOR() bool {
 	return r.CapabilityFlags&byte(CAPABILITY_CBOR) != 0
 }
 
-func (r *InitResponse) NotImplementsMSG() bool {
+func (r InitResponse) NotImplementsMSG() bool {
 	return r.CapabilityFlags&byte(CAPABILITY_NMSG) != 0
 }
 

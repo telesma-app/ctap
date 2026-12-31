@@ -82,6 +82,8 @@ The tests in `internal/emulatortest` run against a virtual
 [RS-Key emulator](https://docs.rskey.dev/emulator/overview.html) key attached
 over USB/IP, through the real HID and PC/SC paths. They set a PIN, create
 credentials and reset the key, so never point them at a real authenticator.
+Three more keys test `authenticator.Select`; `rsk-emu` touches, refuses and
+unplugs them.
 
 With `rsk-emu`, `jq` and the USB/IP client of your system installed, run (on
 Windows from Git Bash):

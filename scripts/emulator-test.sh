@@ -13,6 +13,9 @@ set -eu
 umask 077
 
 key=ctap-ci
+# These wait for a touch, which TestEmulatorSelect gives or refuses.
+select_keys="ctap-select-1 ctap-select-2 ctap-select-3"
+started=
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 case $(uname -s) in
@@ -55,14 +58,18 @@ cleanup() {
     trap - EXIT
 
     if [ "$code" -ne 0 ]; then
-        cat "$work/start.log" "$work/status.json" "$work/status.log" 2>/dev/null || true
+        for name in $started; do
+            cat "$work/$name.start.log" "$work/$name.status.json" "$work/$name.status.log" 2>/dev/null || true
+        done
         usb_state >&2 2>&1 || true
     fi
 
-    if ! rsk-emu stop "$key" >"$work/stop.json" 2>"$work/stop.log"; then
-        echo "Check key cleanup before reusing this host" >&2
-        [ "$code" -ne 0 ] || code=1
-    fi
+    for name in $started; do
+        if ! rsk-emu stop "$name" >"$work/$name.stop.json" 2>"$work/$name.stop.log"; then
+            echo "Check the cleanup of $name before reusing this host" >&2
+            [ "$code" -ne 0 ] || code=1
+        fi
+    done
 
     exit "$code"
 }
@@ -71,10 +78,51 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Starts a key: start_key NAME [FLAG...]. Both streams go to files: the key's
+# own process inherits them and would keep a pipe open.
+start_key() {
+    name=$1
+    shift
+    started="$started $name"
+    # shellcheck disable=SC2086 # RSK_EMU_START_FLAGS holds separate flags.
+    rsk-emu start --name "$name" --timeout 300 "$@" ${RSK_EMU_START_FLAGS:-} \
+        >"$work/$name.start.json" 2>"$work/$name.start.log"
+}
+
+# Prints the HID node of a key as the system reports it, or nothing while the
+# key is not ready.
+key_hid() {
+    if rsk-emu status "$1" --json >"$work/$1.status.json" 2>"$work/$1.status.log" &&
+        [ "$(jq -r '.ready' "$work/$1.status.json" | tr -d '\r')" = true ]; then
+        jq -r '.hid // empty' "$work/$1.status.json" | tr -d '\r'
+    fi
+}
+
+# Prints a HID node in the form the hid package takes.
+hid_path() {
+    case $os in
+    linux)
+        if [ ! -r "$1" ] || [ ! -w "$1" ]; then
+            echo "No read/write access to $1. Check the udev rule for hidraw." >&2
+            return 1
+        fi
+        printf '%s' "$1"
+        ;;
+    macos)
+        # rsk-emu prints the IORegistry entry ID in decimal; the hid package
+        # names a device by the same ID in hexadecimal.
+        printf '%x' "$1"
+        ;;
+    *)
+        printf '%s' "$1"
+        ;;
+    esac
+}
+
 # The reader of the key as PC/SC names it, or nothing while there is none.
 pcsc_reader() {
     if [ "$os" != windows ]; then
-        jq -r '.reader // empty' "$work/status.json" | tr -d '\r'
+        jq -r '.reader // empty' "$work/$key.status.json" | tr -d '\r'
         return
     fi
 
@@ -90,21 +138,17 @@ wait_pcsc=
 [ "$want_pcsc" != 1 ] || [ "$os" = windows ] || wait_pcsc=--wait-pcsc
 
 # Presence is confirmed automatically, so the key must never be a real one.
-# Both streams go to files: the key's own process inherits them and would keep
-# a pipe open.
-# shellcheck disable=SC2086 # RSK_EMU_START_FLAGS holds separate flags.
-rsk-emu start --name "$key" --auto --timeout 300 $wait_pcsc ${RSK_EMU_START_FLAGS:-} \
-    >"$work/start.json" 2>"$work/start.log"
+# shellcheck disable=SC2086 # Empty unless PC/SC is wanted.
+start_key "$key" --auto $wait_pcsc
 
 hid=
 reader=
 for _ in $(seq 120); do
-    if rsk-emu status "$key" --json >"$work/status.json" 2>"$work/status.log" &&
-        [ "$(jq -r '.ready' "$work/status.json" | tr -d '\r')" = true ]; then
-        hid=$(jq -r '.hid // empty' "$work/status.json" | tr -d '\r')
+    hid=$(key_hid "$key")
+    if [ -n "$hid" ]; then
         [ "$want_pcsc" != 1 ] || reader=$(pcsc_reader)
 
-        if [ -n "$hid" ] && { [ "$want_pcsc" != 1 ] || [ -n "$reader" ]; }; then
+        if [ "$want_pcsc" != 1 ] || [ -n "$reader" ]; then
             break
         fi
 
@@ -119,19 +163,37 @@ if [ -z "$hid" ]; then
     exit 1
 fi
 
-case $os in
-linux)
-    if [ ! -r "$hid" ] || [ ! -w "$hid" ]; then
-        echo "No read/write access to $hid. Check the udev rule for hidraw." >&2
+hid=$(hid_path "$hid")
+
+# HID only, so the PC/SC tests still see one reader. Windows tells the keys
+# apart by the USB serial, which is the same for all by default.
+select=
+for name in $select_keys; do
+    cat >"$work/$name.toml" <<PROFILE
+version = 1
+
+[usb]
+interfaces = ["fido"]
+serial = "$name"
+PROFILE
+    start_key "$name" --profile "$work/$name.toml"
+
+    node=
+    for _ in $(seq 60); do
+        node=$(key_hid "$name")
+        [ -z "$node" ] || break
+        sleep 1
+    done
+
+    if [ -z "$node" ]; then
+        echo "$name did not become ready" >&2
         exit 1
     fi
-    ;;
-macos)
-    # rsk-emu prints the IORegistry entry ID in decimal; the hid package names
-    # a device by the same ID in hexadecimal.
-    hid=$(printf '%x' "$hid")
-    ;;
-esac
+
+    node=$(hid_path "$node")
+    select="$select$name $node
+"
+done
 
 cd "$root"
 
@@ -152,4 +214,5 @@ else
     set -- "$@" ./internal/emulatortest
 fi
 
-CTAP_EMULATOR_HID="$hid" CTAP_EMULATOR_READER="$reader" go test -count=1 -run '^TestEmulator' "$@"
+CTAP_EMULATOR_HID="$hid" CTAP_EMULATOR_READER="$reader" CTAP_EMULATOR_SELECT="$select" \
+    go test -count=1 -run '^TestEmulator' "$@"

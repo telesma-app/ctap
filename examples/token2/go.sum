@@ -12,8 +12,8 @@ github.com/telesma-app/hid v0.16.3 h1:PA9y43EwzAay7MS6fhUesWUWyVEc3HNHI1EsaKXl5T
 github.com/telesma-app/hid v0.16.3/go.mod h1:raTahxCJQiejngqFzxdMxJaWrA2MF0sDM9NX3NA6Kf4=
 github.com/telesma-app/iso7816 v0.7.2 h1:8RuNMrJzBzIdPSgGHxxqv/J5vd4QDPY7lV0ZTdoKji4=
 github.com/telesma-app/iso7816 v0.7.2/go.mod h1:pG9OM02efkokxd8M7TyWucqSIDXlCTdy5Vf2fwcodlc=
-github.com/telesma-app/pcsc v0.10.2 h1:WXu73RvySEU1XF6SPey1BmCqy2ArioviSE5d/IUWBRk=
-github.com/telesma-app/pcsc v0.10.2/go.mod h1:Is7BfM1TWdOZL1W4teYxIGFJo36hZVqgJ6zCVv98SWk=
+github.com/telesma-app/pcsc v0.10.3 h1:/oG+jVwZDEtalbFsNcNUzbWx54KhqXe3nIjLPp970T8=
+github.com/telesma-app/pcsc v0.10.3/go.mod h1:fxDpjnJJDziYtLeNX0xeZe9i5vkDTV4+jhykeV0hhyU=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
 golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=

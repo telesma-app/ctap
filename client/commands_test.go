@@ -1392,38 +1392,46 @@ func TestCredentialEnumerationRejectsMissingOrZeroTotals(t *testing.T) {
 	}
 }
 
-func TestNormalizeSelectionError(t *testing.T) {
-	keepaliveCanceled := &ctaptransport.CTAPError{
-		Command:    protocol.AuthenticatorSelection,
-		StatusCode: ctaptransport.CTAP2_ERR_KEEPALIVE_CANCEL,
+func TestSelectionReportsKeepaliveCancel(t *testing.T) {
+	want := ctaptransport.CTAP2_ERR_KEEPALIVE_CANCEL
+	fake := testhid.New(t, testhid.CBORStatus(testCID, want))
+
+	if err := newTestClient(t, fake).Selection(t.Context()); !errors.Is(err, want) {
+		t.Fatalf("got error %v, want %v", err, want)
 	}
+}
 
-	t.Run("expected cancellation status", func(t *testing.T) {
-		if err := normalizeSelectionError(keepaliveCanceled); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
+func TestSelectionUsingMakeCredential(t *testing.T) {
+	for _, test := range []struct {
+		status ctaptransport.StatusCode
+		want   error
+	}{
+		{status: ctaptransport.CTAP2_ERR_PIN_NOT_SET},
+		{status: ctaptransport.CTAP2_ERR_PIN_INVALID},
+		{status: ctaptransport.CTAP2_OK},
+		{status: ctaptransport.CTAP2_ERR_OPERATION_DENIED, want: ctaptransport.CTAP2_ERR_OPERATION_DENIED},
+		{status: ctaptransport.CTAP2_ERR_USER_ACTION_TIMEOUT, want: ctaptransport.CTAP2_ERR_USER_ACTION_TIMEOUT},
+	} {
+		t.Run(test.status.String(), func(t *testing.T) {
+			fake := testhid.New(t, testhid.CBORStatus(testCID, test.status))
 
-	t.Run("cancel write error is preserved", func(t *testing.T) {
-		cancelWriteErr := errors.New("cancel write failed")
+			err := newTestClient(t, fake).SelectionUsingMakeCredential(t.Context())
+			if !errors.Is(err, test.want) {
+				t.Fatalf("got error %v, want %v", err, test.want)
+			}
 
-		err := normalizeSelectionError(cancelWriteErr)
-		if err, target := err, cancelWriteErr; !errors.Is(err, target) {
-			t.Fatalf("got error %v, want errors.Is(error, %#v)", err, target)
-		}
-	})
+			command, request := fake.FirstCTAPRequestMap(t)
+			if command != protocol.AuthenticatorMakeCredential {
+				t.Errorf("got command %v, want makeCredential", command)
+			}
 
-	t.Run("unrelated CTAP status is preserved", func(t *testing.T) {
-		want := &ctaptransport.CTAPError{
-			Command:    protocol.AuthenticatorSelection,
-			StatusCode: ctaptransport.CTAP1_ERR_INVALID_COMMAND,
-		}
+			assertRequestKeys(t, request, 1, 2, 3, 4, 8, 9)
 
-		err := normalizeSelectionError(want)
-		if err, target := err, want; !errors.Is(err, target) {
-			t.Fatalf("got error %v, want errors.Is(error, %#v)", err, target)
-		}
-	})
+			if param := requestBytes(t, request, 8); len(param) != 0 {
+				t.Errorf("got pinUvAuthParam %x, want a zero-length one", param)
+			}
+		})
+	}
 }
 
 func TestLargeBlobsRequestShapeAndPINAuthParam(t *testing.T) {
@@ -1655,6 +1663,38 @@ func TestEnableLongTouchForResetRequestShape(t *testing.T) {
 			t.Errorf("got %#v, want %#v", got, want)
 		}
 	})
+}
+
+func TestGetTokenRejectsWrongLengthFromDevice(t *testing.T) {
+	const two = protocol.PinUvAuthProtocolTwo
+
+	keyAgreement := testKeyAgreement(t)
+
+	for name, get := range map[string]func(*Client) ([]byte, error){
+		"PIN": func(cl *Client) ([]byte, error) {
+			return cl.GetPinToken(t.Context(), two, keyAgreement, "1234")
+		},
+		"PIN with permissions": func(cl *Client) ([]byte, error) {
+			return cl.GetPinUvAuthTokenUsingPinWithPermissions(
+				t.Context(), two, keyAgreement, "1234", protocol.PermissionAuthenticatorConfiguration, "",
+			)
+		},
+		"UV with permissions": func(cl *Client) ([]byte, error) {
+			return cl.GetPinUvAuthTokenUsingUvWithPermissions(
+				t.Context(), two, keyAgreement, protocol.PermissionAuthenticatorConfiguration, "",
+			)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The IV and one block decrypt to a 16-byte token.
+			response := encodeCBOR(t, protocol.AuthenticatorClientPINResponse{PinUvAuthToken: make([]byte, 32)})
+
+			token, err := get(newTestClient(t, testhid.NewCBORDevice(t, testCID, response)))
+			if err == nil {
+				t.Fatalf("got a %d-byte token, want an error", len(token))
+			}
+		})
+	}
 }
 
 func TestProtectedCommandsRejectInvalidTokenBeforeTransport(t *testing.T) {
