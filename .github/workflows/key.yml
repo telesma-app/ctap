@@ -169,12 +169,9 @@ jobs:
       - name: Start the emulated key
         run: |
           $ErrorActionPreference = 'Stop'
-          # Windows starts the Smart Card service only once a reader exists, and
-          # rsk-emu checks the service before it attaches the key.
-          Start-Service SCardSvr
           # The launcher's output goes to a file: a pipe it keeps open would hang the step.
           $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
-          $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--wait-pcsc', '--timeout', '360' `
+          $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--timeout', '360' `
             -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
           # Not -Wait: that would also wait for the key's own process, which keeps running.
           $done = $p.WaitForExit(400000)
@@ -186,16 +183,30 @@ jobs:
       - name: Test against the emulator
         run: |
           $ErrorActionPreference = 'Stop'
+          # No --wait-pcsc: Windows runs the Smart Card service only while a
+          # reader exists, and rsk-emu checks the service before it attaches
+          # the key. The reader name comes from the registry instead.
+          $readers = 'HKLM:\SOFTWARE\Microsoft\Cryptography\Calais\Readers'
           $status = $null
+          $reader = $null
           foreach ($i in 1..120) {
             $status = rsk-emu status ctap-ci --json | ConvertFrom-Json
-            if ($status.ready -and $status.hid -and $status.reader) { break }
+            $reader = $status.reader
+            if (-not $reader) {
+              $reader = Get-ChildItem $readers -ErrorAction SilentlyContinue |
+                Where-Object { (Get-ItemProperty $_.PSPath).Device -like '*VID_1209&PID_F1D2*' -or $_.PSChildName -like '*RS-Key*' } |
+                Select-Object -First 1 -ExpandProperty PSChildName
+            }
+            if ($status.ready -and $status.hid -and $reader) { break }
             Start-Sleep 1
           }
           $status | Format-List ready, hid, reader
-          if (-not ($status.ready -and $status.hid -and $status.reader)) { throw 'the key did not become ready' }
+          Get-ChildItem $readers -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName; Get-ItemProperty $_.PSPath | Format-List Device, Groups }
+          Get-Service SCardSvr | Format-List Status
+          "reader: $reader"
+          if (-not ($status.ready -and $status.hid -and $reader)) { throw 'the key did not become ready' }
           $env:CTAP_EMULATOR_HID = $status.hid
-          $env:CTAP_EMULATOR_READER = $status.reader
+          $env:CTAP_EMULATOR_READER = $reader
           go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
