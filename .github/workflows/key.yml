@@ -172,8 +172,12 @@ jobs:
           # The launcher's output goes to a file: a pipe it keeps open would hang the step.
           $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
           $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--timeout', '360' `
-            -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -Wait -PassThru
+            -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
+          # Not -Wait: that would also wait for the key's own process, which keeps running.
+          $done = $p.WaitForExit(400000)
           Get-Content $log, "$log.err" -ErrorAction SilentlyContinue
+          & "$env:ProgramFiles\USBip\usbip.exe" port
+          if (-not $done) { throw 'rsk-emu start did not return' }
           if ($p.ExitCode -ne 0) { throw "rsk-emu start exited with $($p.ExitCode)" }
 
       - name: Test against the emulator
