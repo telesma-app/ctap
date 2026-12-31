@@ -165,10 +165,18 @@ fi
 
 hid=$(hid_path "$hid")
 
-# HID only, so the PC/SC tests still see one reader.
+# HID only, so the PC/SC tests still see one reader. Windows tells the keys
+# apart by the USB serial, which is the same for all by default.
 select=
 for name in $select_keys; do
-    start_key "$name" --profile @builtin/fido-only
+    cat >"$work/$name.toml" <<PROFILE
+version = 1
+
+[usb]
+interfaces = ["fido"]
+serial = "$name"
+PROFILE
+    start_key "$name" --profile "$work/$name.toml"
 
     node=
     for _ in $(seq 60); do
