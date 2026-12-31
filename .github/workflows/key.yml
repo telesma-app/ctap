@@ -123,6 +123,7 @@ jobs:
       run:
         shell: pwsh
     env:
+      RSK_EMU_VERSION: v0.1.2
       USBIP_VERSION: 0.9.8.1
       USBIP_SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
       RSK_EMU_ZIP_SHA256: 1a397cb4a1691f9ae26ce9ca382a38c547293222449892da195640578a9fef81
