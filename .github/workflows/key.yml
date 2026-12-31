@@ -169,6 +169,9 @@ jobs:
       - name: Start the emulated key
         run: |
           $ErrorActionPreference = 'Stop'
+          # Windows starts the Smart Card service only once a reader exists, and
+          # rsk-emu checks the service before it attaches the key.
+          Start-Service SCardSvr
           # The launcher's output goes to a file: a pipe it keeps open would hang the step.
           $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
           $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--wait-pcsc', '--timeout', '360' `
