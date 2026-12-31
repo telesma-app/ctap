@@ -107,6 +107,11 @@ jobs:
           go test -count=1 -cover -coverpkg=./... ./... -args "-test.gocoverdir=$RUNNER_TEMP/coverage/unit"
 
       - name: Summarize coverage
+        env:
+          # The unit tests and the emulator together; the run that set this
+          # reported 77.6%.
+          COVERAGE_MIN: "77"
         run: |
+          set -o pipefail
           scripts/coverage-summary.sh "$RUNNER_TEMP/coverage/unit" "$RUNNER_TEMP/coverage/emulator" |
             tee -a "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,9 @@
 #
 # Usage: coverage-summary.sh UNIT_DIR EMULATOR_DIR
 # Both directories hold data written with -test.gocoverdir.
+#
+# With COVERAGE_MIN set to a percentage, the script fails when the merged total
+# is below it.
 set -eu
 export LC_ALL=C
 
@@ -24,7 +27,12 @@ echo
 echo "| Tests | Statements |"
 echo "|---|---|"
 echo "| Unit | $(total "$work/unit.out") |"
-echo "| Unit and emulator | $(total "$work/merged.out") |"
+merged=$(total "$work/merged.out")
+echo "| Unit and emulator | $merged |"
+
+if [ -n "${COVERAGE_MIN:-}" ]; then
+	echo "| Required | $COVERAGE_MIN% |"
+fi
 echo
 echo "<details><summary>Packages</summary>"
 echo
@@ -56,3 +64,10 @@ awk '
 
 echo
 echo "</details>"
+
+if [ -n "${COVERAGE_MIN:-}" ] && awk -v got="${merged%\%}" -v want="$COVERAGE_MIN" 'BEGIN { exit !(got < want) }'; then
+	echo
+	echo "Coverage $merged is below the required $COVERAGE_MIN%."
+	echo "Coverage $merged is below the required $COVERAGE_MIN%." >&2
+	exit 1
+fi
