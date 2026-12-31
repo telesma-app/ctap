@@ -171,7 +171,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           # The launcher's output goes to a file: a pipe it keeps open would hang the step.
           $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
-          $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--timeout', '360' `
+          $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--wait-pcsc', '--timeout', '360' `
             -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
           # Not -Wait: that would also wait for the key's own process, which keeps running.
           $done = $p.WaitForExit(400000)
@@ -186,11 +186,11 @@ jobs:
           $status = $null
           foreach ($i in 1..120) {
             $status = rsk-emu status ctap-ci --json | ConvertFrom-Json
-            if ($status.ready -and $status.hid) { break }
+            if ($status.ready -and $status.hid -and $status.reader) { break }
             Start-Sleep 1
           }
-          $status | ConvertTo-Json -Depth 5
-          if (-not ($status.ready -and $status.hid)) { throw 'the key did not become ready' }
+          $status | Format-List ready, hid, reader
+          if (-not ($status.ready -and $status.hid -and $status.reader)) { throw 'the key did not become ready' }
           $env:CTAP_EMULATOR_HID = $status.hid
           $env:CTAP_EMULATOR_READER = $status.reader
           go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
