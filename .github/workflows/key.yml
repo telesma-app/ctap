@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   emulator:
-    # Runs the real hidraw path against a virtual RS-Key attached over USB/IP.
+    # Runs the real hidraw and PC/SC paths against a virtual RS-Key attached
+    # over USB/IP.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -52,6 +53,20 @@ jobs:
             sudo tee /etc/udev/rules.d/70-rsk-emu.rules
           sudo udevadm control --reload-rules
 
+      - name: Set up PC/SC
+        # The runner has no login seat, so polkit would refuse access to pcscd.
+        run: |
+          sudo apt-get install -y pcscd libccid
+          sudo tee /etc/polkit-1/rules.d/70-pcsc.rules <<'EOF'
+          polkit.addRule(function (action, subject) {
+            if (action.id == "org.debian.pcsc-lite.access_pcsc" ||
+                action.id == "org.debian.pcsc-lite.access_card") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+          sudo systemctl restart polkit pcscd.socket
+
       - name: Install rsk-emu
         run: |
           archive="rsk-emu-$RSK_EMU_VERSION-linux-x86_64.tar.gz"
@@ -68,6 +83,7 @@ jobs:
       - name: Test against the emulator
         env:
           RSK_EMU_START_FLAGS: --sudo-usbip
+          CTAP_EMULATOR_PCSC: "1"
           CTAP_COVERDIR: ${{ runner.temp }}/coverage/emulator
         run: scripts/emulator-test.sh -v
 

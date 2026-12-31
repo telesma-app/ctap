@@ -1,4 +1,4 @@
-package hid_test
+package emulatortest_test
 
 import (
 	"context"
@@ -11,9 +11,11 @@ import (
 
 	ctapauthenticator "github.com/telesma-app/ctap/authenticator"
 	ctaphidbackend "github.com/telesma-app/ctap/backend/hid"
+	ctappcscbackend "github.com/telesma-app/ctap/backend/pcsc"
 	"github.com/telesma-app/ctap/cose"
 	"github.com/telesma-app/ctap/credential"
 	"github.com/telesma-app/ctap/protocol"
+	ctaptransport "github.com/telesma-app/ctap/transport"
 	"github.com/telesma-app/ctap/webauthn"
 )
 
@@ -32,13 +34,10 @@ type emulatorKey struct {
 	pin    string
 }
 
-// TestEmulator drives a blank emulated authenticator through the real hidraw
-// path. It changes device state, so it runs only against the HID node named by
-// CTAP_EMULATOR_HID and never enumerates other authenticators.
-//
-// The subtests share one key and depend on the state the earlier ones leave,
-// so they run in order and reset comes last.
-func TestEmulator(t *testing.T) {
+// TestEmulatorHID drives a blank emulated authenticator through the real
+// hidraw path. It changes device state, so it runs only against the HID node
+// named by CTAP_EMULATOR_HID and never enumerates other authenticators.
+func TestEmulatorHID(t *testing.T) {
 	path := os.Getenv("CTAP_EMULATOR_HID")
 	if path == "" {
 		t.Skip("set CTAP_EMULATOR_HID to the HID node of a blank emulated authenticator")
@@ -51,6 +50,56 @@ func TestEmulator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open %s: %v", path, err)
 	}
+
+	key := newEmulatorKey(ctx, t, transport)
+
+	t.Run("ping", func(t *testing.T) {
+		if err := key.device.Ping(ctx, []byte("emulator")); err != nil {
+			t.Fatalf("ping: %v", err)
+		}
+	})
+
+	key.runScenarios(t)
+}
+
+// TestEmulatorPCSC runs the same scenarios through PC/SC, against the reader
+// named by CTAP_EMULATOR_READER. Each run ends with a reset, so it can follow
+// TestEmulatorHID on the same key.
+func TestEmulatorPCSC(t *testing.T) {
+	reader := os.Getenv("CTAP_EMULATOR_READER")
+	if reader == "" {
+		t.Skip("set CTAP_EMULATOR_READER to the PC/SC reader of a blank emulated authenticator")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+
+	var readers []string
+
+	for info, err := range ctappcscbackend.Devices(ctx) {
+		if err != nil {
+			t.Fatalf("list readers: %v", err)
+		}
+
+		readers = append(readers, info.Name)
+	}
+
+	if !slices.Contains(readers, reader) {
+		t.Fatalf("readers with a card are %q, want %q among them", readers, reader)
+	}
+
+	transport, err := ctappcscbackend.Open(ctx, reader)
+	if err != nil {
+		t.Fatalf("open %s: %v", reader, err)
+	}
+
+	newEmulatorKey(ctx, t, transport).runScenarios(t)
+}
+
+// newEmulatorKey takes ownership of transport and refuses a key that already
+// has a PIN.
+func newEmulatorKey(ctx context.Context, t *testing.T, transport ctaptransport.Device) *emulatorKey {
+	t.Helper()
 
 	device, err := ctapauthenticator.New(ctx, transport)
 	if err != nil {
@@ -83,28 +132,30 @@ func TestEmulator(t *testing.T) {
 		t.Fatal("the authenticator already has a PIN; this test needs a blank key")
 	}
 
-	t.Run("ping", func(t *testing.T) {
-		if err := device.Ping(ctx, []byte("emulator")); err != nil {
-			t.Fatalf("ping: %v", err)
-		}
-	})
+	return key
+}
+
+// runScenarios runs every scenario on one key. The subtests depend on the
+// state the earlier ones leave, so they run in order and reset comes last.
+func (k *emulatorKey) runScenarios(t *testing.T) {
+	t.Helper()
 
 	t.Run("register and sign in without PIN", func(t *testing.T) {
-		created := key.register(t, registration{rpID: emulatorRPID})
-		assertion := key.signIn(t, signIn{rpID: emulatorRPID, credential: created})
+		created := k.register(t, registration{rpID: emulatorRPID})
+		assertion := k.signIn(t, signIn{rpID: emulatorRPID, credential: created})
 
 		if !assertion.AuthData.Flags.UserPresent() {
 			t.Error("assertion does not report user presence")
 		}
 	})
 
-	if !t.Run("set PIN", key.testSetPIN) {
+	if !t.Run("set PIN", k.testSetPIN) {
 		t.Fatal("the remaining scenarios need a PIN")
 	}
 
 	t.Run("register and sign in with PIN and a passkey", func(t *testing.T) {
-		created := key.register(t, registration{rpID: emulatorRPID, discoverable: true})
-		assertion := key.signIn(t, signIn{rpID: emulatorRPID, credential: created, discoverable: true})
+		created := k.register(t, registration{rpID: emulatorRPID, discoverable: true})
+		assertion := k.signIn(t, signIn{rpID: emulatorRPID, credential: created, discoverable: true})
 
 		if !assertion.AuthData.Flags.UserVerified() {
 			t.Error("assertion does not report user verification")
@@ -115,16 +166,16 @@ func TestEmulator(t *testing.T) {
 		}
 	})
 
-	t.Run("selection", key.testSelection)
-	t.Run("credential management", key.testCredentialManagement)
-	t.Run("large blob array", key.testLargeBlobArray)
-	t.Run("largeBlob extension", key.testLargeBlobExtension)
-	t.Run("credProtect, credBlob and hmac-secret", key.testCredentialExtensions)
-	t.Run("prf", key.testPRF)
-	t.Run("post-quantum credentials", key.testPostQuantum)
-	t.Run("authenticator config", key.testConfig)
-	t.Run("change PIN", key.testChangePIN)
-	t.Run("reset", key.testReset)
+	t.Run("selection", k.testSelection)
+	t.Run("credential management", k.testCredentialManagement)
+	t.Run("large blob array", k.testLargeBlobArray)
+	t.Run("largeBlob extension", k.testLargeBlobExtension)
+	t.Run("credProtect, credBlob and hmac-secret", k.testCredentialExtensions)
+	t.Run("prf", k.testPRF)
+	t.Run("post-quantum credentials", k.testPostQuantum)
+	t.Run("authenticator config", k.testConfig)
+	t.Run("change PIN", k.testChangePIN)
+	t.Run("reset", k.testReset)
 }
 
 func (k *emulatorKey) info(t *testing.T) protocol.AuthenticatorGetInfoResponse {

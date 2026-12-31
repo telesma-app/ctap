@@ -4,7 +4,8 @@
 # Needs rsk-emu, jq, the usbip client and the vhci_hcd module, plus read/write
 # access to the key's hidraw node. Extra `rsk-emu start` flags go in
 # RSK_EMU_START_FLAGS (for example --sudo-usbip); extra arguments go to
-# `go test`. CTAP_COVERDIR collects coverage data. See TESTING.md.
+# `go test`. CTAP_COVERDIR collects coverage data. CTAP_EMULATOR_PCSC=1 also
+# runs the tests through PC/SC, which needs pcscd. See TESTING.md.
 set -eu
 umask 077
 
@@ -33,15 +34,25 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Presence is confirmed automatically, so the key must never be a real one.
+pcsc=
+[ "${CTAP_EMULATOR_PCSC:-}" != 1 ] || pcsc=--wait-pcsc
+
 # shellcheck disable=SC2086 # RSK_EMU_START_FLAGS holds separate flags.
-rsk-emu start --name "$key" --auto ${RSK_EMU_START_FLAGS:-} >"$work/start.json"
+rsk-emu start --name "$key" --auto $pcsc ${RSK_EMU_START_FLAGS:-} >"$work/start.json"
 
 hid=
+reader=
 for _ in $(seq 60); do
 	if rsk-emu status "$key" --json >"$work/status.json" 2>"$work/status.log" &&
 		[ "$(jq -r '.ready' "$work/status.json")" = true ]; then
 		hid=$(jq -r '.hid // empty' "$work/status.json")
-		[ -z "$hid" ] || break
+		reader=$(jq -r '.reader // empty' "$work/status.json")
+
+		if [ -n "$hid" ] && { [ -z "$pcsc" ] || [ -n "$reader" ]; }; then
+			break
+		fi
+
+		hid=
 	fi
 
 	sleep 1
@@ -64,9 +75,9 @@ cd "$root"
 # there, in the format `go tool covdata` reads.
 if [ -n "${CTAP_COVERDIR:-}" ]; then
 	mkdir -p "$CTAP_COVERDIR"
-	set -- "$@" -cover -coverpkg=./... ./backend/hid -args "-test.gocoverdir=$CTAP_COVERDIR"
+	set -- "$@" -cover -coverpkg=./... ./internal/emulatortest -args "-test.gocoverdir=$CTAP_COVERDIR"
 else
-	set -- "$@" ./backend/hid
+	set -- "$@" ./internal/emulatortest
 fi
 
-CTAP_EMULATOR_HID="$hid" go test -count=1 -run '^TestEmulator$' "$@"
+CTAP_EMULATOR_HID="$hid" CTAP_EMULATOR_READER="$reader" go test -count=1 -run '^TestEmulator' "$@"

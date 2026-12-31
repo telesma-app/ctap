@@ -1,4 +1,4 @@
-package hid_test
+package emulatortest_test
 
 import (
 	"bytes"
