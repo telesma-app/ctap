@@ -78,12 +78,18 @@ the root module, including tests. Examples are separate modules; run
 
 ## Opt-in emulator test
 
-`TestEmulator` in `backend/hid` talks to a virtual
-[RS-Key emulator](https://docs.rskey.dev/emulator/overview.html) key through
-the real hidraw path: USB/IP, enumeration, CTAPHID framing, then registration
-and sign-in without and with a PIN. It is skipped unless `CTAP_EMULATOR_HID`
-names the key's HID node. The test sets a PIN and creates credentials, so point
-it only at a throwaway emulated key, never at a real authenticator.
+The tests in `internal/emulatortest` talk to a virtual
+[RS-Key emulator](https://docs.rskey.dev/emulator/overview.html) key attached
+over USB/IP. `TestEmulatorHID` uses the real hidraw path and
+`TestEmulatorPCSC` the real PC/SC path. Both run the same scenarios:
+registration and sign-in without and with a PIN, selection, credential
+management, large blobs, extensions, ML-DSA credentials, authenticatorConfig, a
+PIN change and reset.
+
+Each test is skipped unless its variable names the key: `CTAP_EMULATOR_HID` for
+the HID node, `CTAP_EMULATOR_READER` for the PC/SC reader. The tests set a PIN,
+create credentials and reset the key, so point them only at a throwaway
+emulated key, never at a real authenticator.
 
 On Linux, install `rsk-emu`, `jq` and the `usbip` client, load `vhci_hcd`, and
 grant access to the key's hidraw node as described in the emulator's
@@ -95,11 +101,13 @@ scripts/emulator-test.sh -v
 ```
 
 The script starts a fresh key with automatic presence confirmation, waits for
-it, runs the test and stops the key. It keeps the key store under `runs/`,
+it, runs the tests and stops the key. It keeps the key store under `runs/`,
 which Git ignores. If `usbip` needs non-interactive sudo, set
-`RSK_EMU_START_FLAGS=--sudo-usbip`. The `emulator` job in
-`.github/workflows/key.yml` runs the same script on every push to `master` and
-every pull request.
+`RSK_EMU_START_FLAGS=--sudo-usbip`. With `CTAP_EMULATOR_PCSC=1` the script also
+waits for the key's PC/SC reader and runs `TestEmulatorPCSC`; that needs
+`pcscd` with the CCID driver. The `emulator` job in
+`.github/workflows/key.yml` runs the script with PC/SC on every push to
+`master` and every pull request.
 
 With `CTAP_COVERDIR` set, the script leaves coverage data for the whole module
 in that directory. `scripts/coverage-summary.sh` merges it with data from the
