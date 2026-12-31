@@ -38,7 +38,8 @@ jobs:
       run: go build -v ./...
 
     - name: Test
-      run: go test -v -coverprofile=coverage.out ./...
+      # Quoted: PowerShell on Windows would split the flag at the dot.
+      run: go test -v "-coverprofile=coverage.out" ./...
 
     - name: Upload coverage
       if: matrix.os == 'ubuntu-latest'
