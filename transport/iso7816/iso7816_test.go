@@ -192,7 +192,7 @@ func TestCBORUsesShortCommandChaining(t *testing.T) {
 	card := newSelectedCard(t,
 		exchange{
 			request: slices.Concat(
-				[]byte{0x90, 0x10, 0x00, 0x00, 0xf0},
+				[]byte{0x90, 0x10, 0x80, 0x00, 0xf0},
 				command[:shortCommandFragmentDataLength],
 			),
 			response: []byte{0x90, 0x00},
@@ -449,7 +449,7 @@ func TestCBORRejectsUnexpectedIntermediateData(t *testing.T) {
 	command := append([]byte{0x01}, bytes.Repeat([]byte{0xaa}, shortCommandFragmentDataLength)...)
 	card := newSelectedCard(t, exchange{
 		request: slices.Concat(
-			[]byte{0x90, 0x10, 0x00, 0x00, 0xf0},
+			[]byte{0x90, 0x10, 0x80, 0x00, 0xf0},
 			command[:shortCommandFragmentDataLength],
 		),
 		response: []byte{0x01, 0x90, 0x00},
@@ -734,7 +734,7 @@ func TestCBORCancellationBetweenCommandFragmentsInvalidates(t *testing.T) {
 			data := bytes.Repeat([]byte{0xaa}, size)
 			data[0] = byte(protocol.AuthenticatorMakeCredential)
 			card := newSelectedCard(t, exchange{
-				request:  append([]byte{0x90, 0x10, 0x00, 0x00, 0xf0}, data[:240]...),
+				request:  append([]byte{0x90, 0x10, 0x80, 0x00, 0xf0}, data[:240]...),
 				response: []byte{0x90, 0x00},
 				after:    cancel,
 			})

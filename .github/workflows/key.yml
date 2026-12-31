@@ -1,0 +1,111 @@
+name: Key
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: key-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The release and the hash of its SHA256SUMS file, which lists every asset.
+  RSK_EMU_VERSION: v0.1.2
+  RSK_EMU_SHA256SUMS: c034ac1678728e1e7b20c68f306a3bab6d4f4b83bd5ce3b1c5c65a25149c45e3
+
+jobs:
+  # Runs the real HID and PC/SC paths of each system against a virtual RS-Key
+  # attached over USB/IP.
+  emulator:
+    name: emulator (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            setup: scripts/ci/emulator-host-linux.sh
+            start-flags: --sudo-usbip
+            coverage: true
+          - os: windows-latest
+            setup: pwsh scripts/ci/emulator-host-windows.ps1
+          - os: macos-latest
+            setup: scripts/ci/emulator-host-macos.sh
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Set up the USB/IP host
+        run: ${{ matrix.setup }}
+
+      - name: Check the USB/IP host
+        run: rsk-emu doctor --json | jq '{host, diagnosis}'
+
+      - name: Test against the emulator
+        env:
+          RSK_EMU_START_FLAGS: ${{ matrix.start-flags }}
+          CTAP_EMULATOR_PCSC: "1"
+          CTAP_COVERDIR: ${{ matrix.coverage && 'runs/coverage' || '' }}
+        run: scripts/emulator-test.sh -v
+
+      - name: Keep the coverage data
+        if: matrix.coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-emulator
+          path: runs/coverage
+          if-no-files-found: error
+          retention-days: 1
+
+  # Unit test coverage alone and merged with the Linux emulator run.
+  coverage:
+    needs: emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Fetch the emulator coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-emulator
+          path: runs/coverage/emulator
+
+      - name: Collect unit test coverage
+        run: |
+          mkdir -p runs/coverage/unit
+          go test -count=1 -cover -coverpkg=./... ./... -args "-test.gocoverdir=$PWD/runs/coverage/unit"
+
+      - name: Summarize coverage
+        env:
+          # The run that set this reported 77.6%.
+          COVERAGE_MIN: "77"
+        run: |
+          set -o pipefail
+          scripts/coverage-summary.sh runs/coverage/unit runs/coverage/emulator |
+            tee -a "$GITHUB_STEP_SUMMARY"

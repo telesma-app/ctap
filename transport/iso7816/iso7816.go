@@ -148,9 +148,14 @@ func CBOR(ctx context.Context, card baseiso7816.Card, data []byte) (ctaptranspor
 func exchangeCTAP(ctx context.Context, rawCard baseiso7816.Card, data []byte) ([]byte, error) {
 	card := ioCard{Card: rawCard}
 
+	// CTAP 2.3 PS § 11.3.6 does not say which P1 an intermediate fragment
+	// carries once the client sets the GETRESPONSE bit. Every fragment carries
+	// it here, as in python-fido2: some cards compare the headers of a chain
+	// and answer 6883 when P1 changes on the final fragment.
 	commands, err := baseiso7816.Chain(baseiso7816.Command{
 		CLA:      claCTAP,
 		INS:      insNFCCTAPMsg,
+		P1:       p1SupportsGetResponse,
 		Data:     data,
 		Le:       256,
 		Encoding: baseiso7816.EncodingShort,
@@ -158,8 +163,6 @@ func exchangeCTAP(ctx context.Context, rawCard baseiso7816.Card, data []byte) ([
 	if err != nil {
 		return nil, err
 	}
-
-	commands[len(commands)-1].P1 = p1SupportsGetResponse
 
 	response, err := baseiso7816.ExchangeChain(
 		ctx,

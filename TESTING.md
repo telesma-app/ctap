@@ -76,6 +76,26 @@ This runs the standard linters and `wsl_v5` with its default settings against
 the root module, including tests. Examples are separate modules; run
 `golangci-lint run ./...` from an example directory to lint it.
 
+## Opt-in emulator test
+
+The tests in `internal/emulatortest` run against a virtual
+[RS-Key emulator](https://docs.rskey.dev/emulator/overview.html) key attached
+over USB/IP, through the real HID and PC/SC paths. They set a PIN, create
+credentials and reset the key, so never point them at a real authenticator.
+
+With `rsk-emu`, `jq` and the USB/IP client of your system installed, run (on
+Windows from Git Bash):
+
+```sh
+scripts/emulator-test.sh -v
+```
+
+- `RSK_EMU_START_FLAGS`: extra `rsk-emu start` flags, such as `--sudo-usbip`.
+- `CTAP_EMULATOR_PCSC=1`: also run the tests through PC/SC.
+- `CTAP_COVERDIR`: directory that receives coverage data.
+
+The `Key` workflow runs this on Linux, Windows and macOS.
+
 ## Opt-in BLE hardware test
 
 The BLE hardware test is excluded from normal runs. On macOS, grant Bluetooth

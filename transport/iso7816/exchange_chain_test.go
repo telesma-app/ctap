@@ -27,7 +27,7 @@ func TestCBORStopsAfterIntermediateAPDURejection(t *testing.T) {
 			data := bytes.Repeat([]byte{0xaa}, 241)
 			data[0] = byte(protocol.AuthenticatorMakeCredential)
 			card := newSelectedCard(t, exchange{
-				request:  append([]byte{0x90, 0x10, 0x00, 0x00, 0xf0}, data[:240]...),
+				request:  append([]byte{0x90, 0x10, 0x80, 0x00, 0xf0}, data[:240]...),
 				response: test.response,
 			})
 
@@ -57,7 +57,7 @@ func TestCBORReassemblesResponseAfterChainedCommand(t *testing.T) {
 			data[0] = byte(protocol.AuthenticatorMakeCredential)
 			card := newSelectedCard(t,
 				exchange{
-					request:  append([]byte{0x90, 0x10, 0x00, 0x00, 0xf0}, data[:240]...),
+					request:  append([]byte{0x90, 0x10, 0x80, 0x00, 0xf0}, data[:240]...),
 					response: []byte{0x90, 0x00},
 				},
 				exchange{

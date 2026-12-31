@@ -20,3 +20,6 @@ go.work.sum
 
 # macOS metadata
 .DS_Store
+
+# Emulator test output
+runs/
