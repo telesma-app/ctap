@@ -17,7 +17,7 @@ var (
 	ErrPinChangeRequired        = errors.New("device: pin change required")
 	ErrUvNotConfigured          = errors.New("device: UV not configured")
 	ErrLargeBlobsIntegrityCheck = errors.New("device: large blobs integrity check failed")
-	ErrLargeBlobsTooBig         = errors.New("device: size of serialized large blobs is too big that token")
+	ErrLargeBlobsTooBig         = errors.New("device: serialized large blobs are larger than the device can store")
 	ErrSpecViolation            = errors.New("device: spec violation")
 	ErrCredentialListTooLong    = errors.New("device: credential list too long")
 )
