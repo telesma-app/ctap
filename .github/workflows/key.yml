@@ -3,7 +3,7 @@ name: Key
 on:
   workflow_dispatch:
   push:
-    branches: [ master, ci/rsk-emulator ]
+    branches: [ master ]
   pull_request:
     branches: [ master ]
 
