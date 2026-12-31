@@ -77,6 +77,57 @@ func TestSelectReturnsConfirmedDeviceAndClosesOthers(t *testing.T) {
 	}
 }
 
+func TestSelectKeepsConfirmedDeviceWhenAnotherFailsToClose(t *testing.T) {
+	confirmed := make(chan struct{})
+	close(confirmed)
+
+	unplugged := newSelectionTransport(t, nil, nil)
+	unplugged.closeErr = errors.New("unplugged")
+	chosen := newSelectionTransport(t, confirmed, nil)
+
+	selected, err := Select(t.Context(), transportEnumerator(unplugged, chosen))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if got, want := selected.transport, chosen; got != want {
+		t.Errorf("got pointer %p, want %p", got, want)
+	}
+
+	if chosen.closed.Load() {
+		t.Error("the chosen device was closed")
+	}
+}
+
+func TestSelectWaitsForTouchWithoutAuthenticatorSelection(t *testing.T) {
+	for name, versions := range map[string]protocol.Versions{
+		"FIDO 2.0":         {protocol.U2F_V2, protocol.FIDO_2_0},
+		"FIDO 2.1 preview": {protocol.U2F_V2, protocol.FIDO_2_0, protocol.FIDO_2_1_PRE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			confirmed := make(chan struct{})
+			close(confirmed)
+
+			modern := newSelectionTransport(t, nil, nil)
+			legacy := newSelectionTransport(t, confirmed, &ctaptransport.CTAPError{
+				Command:    protocol.AuthenticatorMakeCredential,
+				StatusCode: ctaptransport.CTAP2_ERR_PIN_NOT_SET,
+			})
+			legacy.info = encodeCBOR(t, protocol.AuthenticatorGetInfoResponse{Versions: versions})
+			legacy.touchCommand = protocol.AuthenticatorMakeCredential
+
+			selected, err := Select(t.Context(), transportEnumerator(modern, legacy))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if got, want := selected.transport, legacy; got != want {
+				t.Errorf("got pointer %p, want %p", got, want)
+			}
+		})
+	}
+}
+
 func TestSelectContinuesAfterCandidateError(t *testing.T) {
 	wantErr := errors.New("candidate unavailable")
 	transport := newSelectionTransport(t, nil, nil)
@@ -133,8 +184,10 @@ func transportEnumerator(transports ...ctaptransport.Device) backend.Enumerator 
 type selectionTransport struct {
 	info              []byte
 	infoErr           error
+	touchCommand      protocol.Command
 	ready             <-chan struct{}
 	resultErr         error
+	closeErr          error
 	closeOnce         sync.Once
 	selectionCallOnce sync.Once
 	close             chan struct{}
@@ -154,6 +207,7 @@ func newSelectionTransport(
 		info: encodeCBOR(t, protocol.AuthenticatorGetInfoResponse{
 			Versions: protocol.Versions{protocol.FIDO_2_1},
 		}),
+		touchCommand:     protocol.AuthenticatorSelection,
 		ready:            ready,
 		resultErr:        resultErr,
 		close:            make(chan struct{}),
@@ -175,7 +229,7 @@ func (t *selectionTransport) CBOR(
 			Data:       t.info,
 		}, t.infoErr
 
-	case protocol.AuthenticatorSelection:
+	case t.touchCommand:
 		t.selectionCalled.Store(true)
 		t.selectionCallOnce.Do(func() { close(t.selectionStarted) })
 
@@ -199,7 +253,7 @@ func (t *selectionTransport) Close() error {
 		close(t.close)
 	})
 
-	return nil
+	return t.closeErr
 }
 
 func receive[T any](t testing.TB, ch <-chan T, message string) T {

@@ -1465,11 +1465,33 @@ func (cl *Client) UpdateUserInformation(
 // Selection blocks until the user confirms presence or ctx is canceled.
 func (cl *Client) Selection(ctx context.Context) error {
 	_, err := cl.exchange(ctx, []byte{byte(protocol.AuthenticatorSelection)})
-	return normalizeSelectionError(err)
+	return err
 }
 
-func normalizeSelectionError(err error) error {
-	if ctapError, ok := errors.AsType[*ctaptransport.CTAPError](err); ok && ctapError.StatusCode == ctaptransport.CTAP2_ERR_KEEPALIVE_CANCEL {
+// SelectionUsingMakeCredential waits for a touch on an authenticator without
+// authenticatorSelection. It sends the zero-length pinUvAuthParam that CTAP 2.0
+// PS § 5.5.8.1 defines for this.
+func (cl *Client) SelectionUsingMakeCredential(ctx context.Context) error {
+	b, err := cl.encMode.Marshal(&protocol.AuthenticatorMakeCredentialRequest{
+		ClientDataHash: make([]byte, clientDataHashSize),
+		RP:             credential.PublicKeyCredentialRpEntity{ID: "select.invalid", Name: "select"},
+		User:           credential.PublicKeyCredentialUserEntity{ID: []byte{1}, Name: "select"},
+		PubKeyCredParams: []credential.PublicKeyCredentialParameters{{
+			Type:      credential.PublicKeyCredentialTypePublicKey,
+			Algorithm: cose.AlgorithmES256,
+		}},
+		PinUvAuthParam:    []byte{},
+		PinUvAuthProtocol: protocol.PinUvAuthProtocolOne,
+	})
+	if err != nil {
+		return err
+	}
+
+	_, err = cl.exchange(ctx, slices.Concat([]byte{byte(protocol.AuthenticatorMakeCredential)}, b))
+
+	// An authenticator without clientPin may ignore the parameter and return a
+	// credential. It is not discoverable, so nothing is stored.
+	if errors.Is(err, ctaptransport.CTAP2_ERR_PIN_NOT_SET) || errors.Is(err, ctaptransport.CTAP2_ERR_PIN_INVALID) {
 		return nil
 	}
 
