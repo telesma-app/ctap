@@ -54,7 +54,7 @@ func Select(
 	results := make(chan result, len(devices))
 	for _, device := range devices {
 		go func() {
-			results <- result{device: device, err: device.waitTouch(selectionCtx)}
+			results <- result{device: device, err: device.waitUserPresence(selectionCtx)}
 		}()
 	}
 
@@ -84,8 +84,8 @@ func Select(
 	return nil, errors.Join(candidateErr, selectionErr, closeDevices(devices, nil))
 }
 
-// waitTouch works on every CTAP2 authenticator, unlike Selection.
-func (d *Device) waitTouch(ctx context.Context) error {
+// waitUserPresence works on every CTAP2 authenticator, unlike Selection.
+func (d *Device) waitUserPresence(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
