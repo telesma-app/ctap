@@ -14,15 +14,33 @@ concurrency:
   group: key-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # The release and the hash of its SHA256SUMS file, which lists every asset.
+  RSK_EMU_VERSION: v0.1.2
+  RSK_EMU_SHA256SUMS: c034ac1678728e1e7b20c68f306a3bab6d4f4b83bd5ce3b1c5c65a25149c45e3
+
 jobs:
+  # Runs the real HID and PC/SC paths of each system against a virtual RS-Key
+  # attached over USB/IP.
   emulator:
-    # Runs the real hidraw and PC/SC paths against a virtual RS-Key attached
-    # over USB/IP.
-    runs-on: ubuntu-latest
+    name: emulator (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            setup: scripts/ci/emulator-host-linux.sh
+            start-flags: --sudo-usbip
+            coverage: true
+          - os: windows-latest
+            setup: pwsh scripts/ci/emulator-host-windows.ps1
+          - os: macos-latest
+            setup: scripts/ci/emulator-host-macos.sh
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    env:
-      RSK_EMU_VERSION: v0.1.2
-      RSK_EMU_SHA256: c42c377cb75f74642678232601700b24ff303e961d8923fc2df734e76dc0a99a
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,279 +52,60 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      - name: Install the USB/IP client
-        # Which package carries usbip and vhci_hcd depends on the runner kernel.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y linux-tools-common libpcsclite1 jq
-          for package in "linux-tools-$(uname -r)" "linux-modules-extra-$(uname -r)"; do
-            sudo apt-get install -y "$package" || echo "::notice::$package is not available"
-          done
-          find "/lib/modules/$(uname -r)" -name 'vhci*' -o -name 'usbip*'
-          sudo modprobe vhci_hcd
-          usbip version
-
-      - name: Allow access to the emulated key
-        # The runner has no login seat, so uaccess would not grant anything.
-        run: |
-          echo 'SUBSYSTEM=="hidraw", DEVPATH=="*/vhci_hcd.*/*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="f1d2", MODE="0666"' |
-            sudo tee /etc/udev/rules.d/70-rsk-emu.rules
-          sudo udevadm control --reload-rules
-
-      - name: Set up PC/SC
-        run: |
-          sudo apt-get install -y pcscd libccid
-
-          # libccid drives only the readers on its list, and the key's
-          # 1209:f1d2 is not there yet. The three arrays run in parallel, so
-          # each gets its entry first.
-          plist=/usr/lib/pcsc/drivers/ifd-ccid.bundle/Contents/Info.plist
-          for entry in ifdVendorID=0x1209 ifdProductID=0xF1D2 "ifdFriendlyName=RS-Key Security Key"; do
-            sudo sed -i --follow-symlinks \
-              "/<key>${entry%%=*}<\/key>/{n;s|<array>|<array>\n\t\t<string>${entry#*=}</string>|}" "$plist"
-          done
-          grep -A2 -E '<key>ifd(VendorID|ProductID|FriendlyName)</key>' "$plist"
-          [ "$(grep -c -E '<string>(0x1209|0xF1D2|RS-Key Security Key)</string>' "$plist")" -ge 3 ]
-
-          # The runner has no login seat, so polkit would refuse access to pcscd.
-          sudo tee /etc/polkit-1/rules.d/70-pcsc.rules <<'EOF'
-          polkit.addRule(function (action, subject) {
-            if (action.id == "org.debian.pcsc-lite.access_pcsc" ||
-                action.id == "org.debian.pcsc-lite.access_card") {
-              return polkit.Result.YES;
-            }
-          });
-          EOF
-          sudo systemctl restart polkit
-          sudo systemctl stop pcscd.service || true
-          sudo systemctl restart pcscd.socket
-
-      - name: Install rsk-emu
-        run: |
-          archive="rsk-emu-$RSK_EMU_VERSION-linux-x86_64.tar.gz"
-          curl -fsSLO "https://github.com/RS-Key/rsk-emu/releases/download/$RSK_EMU_VERSION/$archive"
-          echo "$RSK_EMU_SHA256  $archive" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          install -Dm755 "$(find "$RUNNER_TEMP" -name rsk-emu -type f | head -n 1)" "$HOME/.local/bin/rsk-emu"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/rsk-emu" --version
-
-      - name: Check the USB/IP host
-        run: rsk-emu doctor --json
-
-      - name: Test against the emulator
-        env:
-          RSK_EMU_START_FLAGS: --sudo-usbip
-          CTAP_EMULATOR_PCSC: "1"
-          CTAP_COVERDIR: ${{ runner.temp }}/coverage/emulator
-        run: scripts/emulator-test.sh -v
-
-      - name: Collect unit test coverage
-        run: |
-          mkdir -p "$RUNNER_TEMP/coverage/unit"
-          go test -count=1 -cover -coverpkg=./... ./... -args "-test.gocoverdir=$RUNNER_TEMP/coverage/unit"
-
-      - name: Summarize coverage
-        env:
-          # The unit tests and the emulator together; the run that set this
-          # reported 77.6%.
-          COVERAGE_MIN: "77"
-        run: |
-          set -o pipefail
-          scripts/coverage-summary.sh "$RUNNER_TEMP/coverage/unit" "$RUNNER_TEMP/coverage/emulator" |
-            tee -a "$GITHUB_STEP_SUMMARY"
-
-  # The same scenarios through the Windows HID and smart card stacks. Coverage
-  # is counted on Linux only.
-  emulator-windows:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      RSK_EMU_VERSION: v0.1.2
-      USBIP_VERSION: 0.9.8.1
-      USBIP_SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a
-      RSK_EMU_ZIP_SHA256: 1a397cb4a1691f9ae26ce9ca382a38c547293222449892da195640578a9fef81
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      # usbip-win2 is the USB/IP client that attaches the emulated key.
-      - name: Install the USB/IP client
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exe = Join-Path $env:RUNNER_TEMP "USBip-$env:USBIP_VERSION-x64.exe"
-          curl.exe -fsSL -o $exe "https://github.com/vadimgrn/usbip-win2/releases/download/v.$env:USBIP_VERSION/USBip-$env:USBIP_VERSION-x64.exe"
-          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $env:USBIP_SHA256) { throw 'usbip-win2 installer hash mismatch' }
-          $log = Join-Path $env:RUNNER_TEMP 'usbip-install.log'
-          $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
-          Get-Content $log -Tail 40 -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0) { throw "usbip-win2 installer exited with $($p.ExitCode)" }
-          & "$env:ProgramFiles\USBip\usbip.exe" --version
-          & "$env:ProgramFiles\USBip\usbip.exe" port
-
-      - name: Install rsk-emu
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $zip = Join-Path $env:RUNNER_TEMP 'rsk-emu.zip'
-          curl.exe -fsSL -o $zip "https://github.com/RS-Key/rsk-emu/releases/download/$env:RSK_EMU_VERSION/rsk-emu-$env:RSK_EMU_VERSION-windows-x64.zip"
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:RSK_EMU_ZIP_SHA256) { throw 'rsk-emu archive hash mismatch' }
-          $dir = Join-Path $env:RUNNER_TEMP 'rsk-emu'
-          Expand-Archive $zip -DestinationPath $dir
-          $bin = Get-ChildItem $dir -Recurse -Filter rsk-emu.exe | Select-Object -First 1
-          if (-not $bin) { throw 'rsk-emu.exe is not in the archive' }
-          $bin.DirectoryName >> $env:GITHUB_PATH
-          & $bin.FullName --version
-
-      - name: Check the USB/IP host
-        run: rsk-emu doctor --json | ConvertFrom-Json | Format-List host, diagnosis
-
-      - name: Start the emulated key
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # The launcher's output goes to a file: a pipe it keeps open would hang the step.
-          $log = Join-Path $env:RUNNER_TEMP 'rsk-emu-start.log'
-          $p = Start-Process rsk-emu -ArgumentList 'start', '--name', 'ctap-ci', '--auto', '--timeout', '360' `
-            -RedirectStandardOutput $log -RedirectStandardError "$log.err" -NoNewWindow -PassThru
-          # Not -Wait: that would also wait for the key's own process, which keeps running.
-          $done = $p.WaitForExit(400000)
-          Get-Content "$log.err" -ErrorAction SilentlyContinue
-          if (-not $done) { throw 'rsk-emu start did not return' }
-          if ($p.ExitCode -ne 0) { throw "rsk-emu start exited with $($p.ExitCode)" }
-
-      - name: Test against the emulator
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # No --wait-pcsc: Windows runs the Smart Card service only while a
-          # reader exists, and rsk-emu checks the service before it attaches
-          # the key. The reader name comes from the registry instead.
-          $readers = 'HKLM:\SOFTWARE\Microsoft\Cryptography\Calais\Readers'
-          $status = $null
-          $reader = $null
-          foreach ($i in 1..120) {
-            $status = rsk-emu status ctap-ci --json | ConvertFrom-Json
-            $reader = $status.reader
-            if (-not $reader) {
-              $reader = Get-ChildItem $readers -ErrorAction SilentlyContinue |
-                Where-Object PSChildName -Like '*RS-Key*' |
-                Select-Object -First 1 -ExpandProperty PSChildName
-            }
-            if ($status.ready -and $status.hid -and $reader) { break }
-            Start-Sleep 1
-          }
-          "ready: $($status.ready)"
-          "hid: $($status.hid)"
-          "reader: $reader"
-          if (-not ($status.ready -and $status.hid -and $reader)) { throw 'the key did not become ready' }
-          $env:CTAP_EMULATOR_HID = $status.hid
-          $env:CTAP_EMULATOR_READER = $reader
-          go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Show the USB state
-        if: failure()
-        continue-on-error: true
-        run: |
-          & "$env:ProgramFiles\USBip\usbip.exe" port
-          Get-PnpDevice -PresentOnly | Where-Object InstanceId -Like '*VID_1209&PID_F1D2*' | Format-Table Class, Status, FriendlyName, InstanceId -AutoSize
-          Get-Service SCardSvr | Format-List Status, StartType
-
-      - name: Stop the emulated key
-        if: always()
-        continue-on-error: true
-        run: rsk-emu stop ctap-ci
-
-  # The same scenarios through IOKit HID and the macOS smart card stack.
-  emulator-macos:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    env:
-      RSK_EMU_VERSION: v0.1.2
-      RSK_EMU_DMG_SHA256: 2dbddce9a791db4301697e5b3e696b846bed8beae1bf9b1cb256d9b7bcffd1e4
-      MACUSBIP_VERSION: 0.1.58
-      MACUSBIP_SHA256: 8e385bbdcaac65d98fe84c6edc20785a89d20860ab6d4564cc24743db531fcc7
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      # MacUSBIP is the USB/IP client that attaches the emulated key.
-      - name: Install the USB/IP client
-        run: |
-          set -eu
-          pkg="$RUNNER_TEMP/MacUSBIP.pkg"
-          curl -fsSL -o "$pkg" "https://github.com/tarekwasfy01/MacUSBIP/releases/download/v$MACUSBIP_VERSION/MacUSBIP-$MACUSBIP_VERSION.pkg"
-          echo "$MACUSBIP_SHA256  $pkg" | shasum -a 256 -c -
-          sudo installer -pkg "$pkg" -target /
-
-      - name: Install rsk-emu
-        run: |
-          set -eu
-          dmg="$RUNNER_TEMP/rsk-emu.dmg"
-          curl -fsSL -o "$dmg" "https://github.com/RS-Key/rsk-emu/releases/download/$RSK_EMU_VERSION/rsk-emu-$RSK_EMU_VERSION-macos-arm64.dmg"
-          echo "$RSK_EMU_DMG_SHA256  $dmg" | shasum -a 256 -c -
-          mnt="$RUNNER_TEMP/rsk-emu-dmg"
-          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg"
-          cp -R "$mnt/RS-Key Emulator.app" /Applications/
-          hdiutil detach -quiet "$mnt"
-          echo "/Applications/RS-Key Emulator.app/Contents/MacOS" >> "$GITHUB_PATH"
-          "/Applications/RS-Key Emulator.app/Contents/MacOS/rsk-emu" --version
+      - name: Set up the USB/IP host
+        run: ${{ matrix.setup }}
 
       - name: Check the USB/IP host
         run: rsk-emu doctor --json | jq '{host, diagnosis}'
 
-      - name: Start the emulated key
-        run: |
-          set -u
-          log="$RUNNER_TEMP/rsk-emu-start.log"
-          rsk-emu start --name ctap-ci --auto --wait-pcsc --timeout 180 >"$log" 2>&1 &
-          pid=$!
-          for _ in $(seq 240); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-          if kill -0 "$pid" 2>/dev/null; then echo "rsk-emu start did not return"; kill "$pid"; cat "$log"; exit 1; fi
-          wait "$pid"; code=$?
-          [ "$code" -eq 0 ] || cat "$log"
-          exit "$code"
-
       - name: Test against the emulator
-        run: |
-          set -eu
-          hid=
-          reader=
-          for _ in $(seq 60); do
-            rsk-emu status ctap-ci --json >"$RUNNER_TEMP/status.json" || true
-            hid=$(jq -r 'select(.ready == true) | .hid // empty' "$RUNNER_TEMP/status.json")
-            reader=$(jq -r '.reader // empty' "$RUNNER_TEMP/status.json")
-            if [ -n "$hid" ] && [ -n "$reader" ]; then break; fi
-            sleep 1
-          done
-          jq '{ready, hid, reader}' "$RUNNER_TEMP/status.json"
-          if [ -z "$hid" ] || [ -z "$reader" ]; then echo "the key did not become ready"; exit 1; fi
-          # rsk-emu prints the IORegistry entry ID in decimal; the hid package
-          # names a device by the same ID in hexadecimal.
-          hid=$(printf '%x' "$hid")
-          CTAP_EMULATOR_HID="$hid" CTAP_EMULATOR_READER="$reader" go test -count=1 -v -run '^TestEmulator' ./internal/emulatortest
+        env:
+          RSK_EMU_START_FLAGS: ${{ matrix.start-flags }}
+          CTAP_EMULATOR_PCSC: "1"
+          CTAP_COVERDIR: ${{ matrix.coverage && 'runs/coverage' || '' }}
+        run: scripts/emulator-test.sh -v
 
-      - name: Show the USB state
-        if: failure()
-        continue-on-error: true
-        run: |
-          rsk-emu status ctap-ci --json | jq '{ready, usb, host, hid, reader, attachment}' || true
-          ioreg -p IOUSB -w 0 | grep -i -F 'RS-Key' || echo "no RS-Key in IOUSB"
-          system_profiler SPUSBHostDataType 2>/dev/null | head -40 || true
-          "/Applications/USBIP Client.app/Contents/MacOS/USBIPMac" --usbip-cli logs 2>&1 | tail -40 || true
+      - name: Keep the coverage data
+        if: matrix.coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-emulator
+          path: runs/coverage
+          if-no-files-found: error
+          retention-days: 1
 
-      - name: Stop the emulated key
-        if: always()
-        continue-on-error: true
-        run: rsk-emu stop ctap-ci
+  # Unit test coverage alone and merged with the Linux emulator run.
+  coverage:
+    needs: emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Fetch the emulator coverage data
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-emulator
+          path: runs/coverage/emulator
+
+      - name: Collect unit test coverage
+        run: |
+          mkdir -p runs/coverage/unit
+          go test -count=1 -cover -coverpkg=./... ./... -args "-test.gocoverdir=$PWD/runs/coverage/unit"
+
+      - name: Summarize coverage
+        env:
+          # The run that set this reported 77.6%.
+          COVERAGE_MIN: "77"
+        run: |
+          set -o pipefail
+          scripts/coverage-summary.sh runs/coverage/unit runs/coverage/emulator |
+            tee -a "$GITHUB_STEP_SUMMARY"

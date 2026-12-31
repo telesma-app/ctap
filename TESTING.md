@@ -78,55 +78,23 @@ the root module, including tests. Examples are separate modules; run
 
 ## Opt-in emulator test
 
-The tests in `internal/emulatortest` talk to a virtual
+The tests in `internal/emulatortest` run against a virtual
 [RS-Key emulator](https://docs.rskey.dev/emulator/overview.html) key attached
-over USB/IP. `TestEmulatorHID` uses the real hidraw path and
-`TestEmulatorPCSC` the real PC/SC path. Both run the same scenarios:
-registration and sign-in without and with a PIN, selection, credential
-management, large blobs, extensions, ML-DSA credentials, authenticatorConfig, a
-PIN change and reset.
+over USB/IP, through the real HID and PC/SC paths. They set a PIN, create
+credentials and reset the key, so never point them at a real authenticator.
 
-Each test is skipped unless its variable names the key: `CTAP_EMULATOR_HID` for
-the HID node, `CTAP_EMULATOR_READER` for the PC/SC reader. The tests set a PIN,
-create credentials and reset the key, so point them only at a throwaway
-emulated key, never at a real authenticator.
-
-On Linux, install `rsk-emu`, `jq` and the `usbip` client, load `vhci_hcd`, and
-grant access to the key's hidraw node as described in the emulator's
-[Linux install guide](https://docs.rskey.dev/emulator/install/linux.html). Then
-run:
+With `rsk-emu`, `jq` and the USB/IP client of your system installed, run (on
+Windows from Git Bash):
 
 ```sh
 scripts/emulator-test.sh -v
 ```
 
-The script starts a fresh key with automatic presence confirmation, waits for
-it, runs the tests and stops the key. It keeps the key store under `runs/`,
-which Git ignores. If `usbip` needs non-interactive sudo, set
-`RSK_EMU_START_FLAGS=--sudo-usbip`. With `CTAP_EMULATOR_PCSC=1` the script also
-waits for the key's PC/SC reader and runs `TestEmulatorPCSC`; that needs
-`pcscd` with the CCID driver. The `emulator` job in
-`.github/workflows/key.yml` runs the script with PC/SC on every push to
-`master` and every pull request.
+- `RSK_EMU_START_FLAGS`: extra `rsk-emu start` flags, such as `--sudo-usbip`.
+- `CTAP_EMULATOR_PCSC=1`: also run the tests through PC/SC.
+- `CTAP_COVERDIR`: directory that receives coverage data.
 
-With `CTAP_COVERDIR` set, the script leaves coverage data for the whole module
-in that directory. `scripts/coverage-summary.sh` merges it with data from the
-unit tests and prints both totals; the job writes that table to its summary.
-The job fails when the merged total falls below `COVERAGE_MIN`, set in the
-workflow.
-
-The `Key` workflow also runs both tests on `windows-latest` and `macos-latest`.
-The script is for Linux; elsewhere start the key with `rsk-emu start --name
-NAME --auto` and set the two variables from `rsk-emu status NAME --json`
-yourself:
-
-- **Windows.** [usbip-win2](https://github.com/vadimgrn/usbip-win2) attaches
-  the key. `--wait-pcsc` fails there, because the Smart Card service runs only
-  while a reader exists; take the reader name from
-  `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\Readers` instead.
-- **macOS.** [MacUSBIP](https://github.com/tarekwasfy01/MacUSBIP) attaches the
-  key, and `--wait-pcsc` works. `hid` is an IORegistry entry ID in decimal;
-  `CTAP_EMULATOR_HID` takes the same ID in hexadecimal.
+The `Key` workflow runs this on Linux, Windows and macOS.
 
 ## Opt-in BLE hardware test
 
