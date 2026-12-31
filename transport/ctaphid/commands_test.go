@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -340,4 +341,36 @@ func TestLockWritesDurationAndAcceptsEmptySuccessResponse(t *testing.T) {
 	}
 
 	assertSingleReportRequest(t, dev.writes.Bytes(), cid, CTAPHID_LOCK, []byte{10})
+}
+
+func TestCBORReportsKeepaliveStatusChanges(t *testing.T) {
+	cid := ChannelID{1, 2, 3, 4}
+	reads := bytes.NewBuffer(nil)
+
+	for _, status := range []KeepaliveStatusCode{STATUS_PROCESSING, STATUS_UPNEEDED, STATUS_UPNEEDED, STATUS_PROCESSING} {
+		reads.Write(rawResponseMessage(t, cid, CTAPHID_KEEPALIVE, []byte{byte(status)}))
+	}
+
+	reads.Write(rawResponseMessage(t, cid, CTAPHID_CBOR, []byte{byte(ctaptransport.CTAP2_OK)}))
+
+	dev := &scriptedDevice{reads: bytes.NewReader(reads.Bytes())}
+
+	var statuses []ctaptransport.KeepaliveStatus
+
+	ctx := ctaptransport.WithKeepaliveHandler(t.Context(), func(status ctaptransport.KeepaliveStatus) {
+		statuses = append(statuses, status)
+	})
+
+	if _, err := CBOR(ctx, dev, cid, []byte{byte(protocol.AuthenticatorMakeCredential)}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := []ctaptransport.KeepaliveStatus{
+		ctaptransport.KeepaliveProcessing,
+		ctaptransport.KeepaliveUPNeeded,
+		ctaptransport.KeepaliveProcessing,
+	}
+	if !slices.Equal(statuses, want) {
+		t.Errorf("got %v, want %v", statuses, want)
+	}
 }

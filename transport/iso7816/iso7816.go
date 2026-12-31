@@ -174,10 +174,14 @@ func exchangeCTAP(ctx context.Context, rawCard baseiso7816.Card, data []byte) ([
 		return nil, invalidateOnError(err)
 	}
 
+	keepalive := ctaptransport.KeepaliveNotifier(ctx)
+
 	for response.Status == statusKeepalive {
 		if len(response.Data) != 1 {
 			return nil, baseiso7816.ErrInvalidResponse
 		}
+
+		keepalive(ctaptransport.KeepaliveStatus(response.Data[0]))
 
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, cancelPolling(ctx, rawCard, ctxErr)

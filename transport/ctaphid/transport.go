@@ -129,7 +129,7 @@ func (t *Transport) exchangeCBOR(ctx context.Context, data []byte) (ctaptranspor
 		return ctaptransport.CBORResponse{}, err
 	}
 
-	response, err := readCBORResponse(ctx, t.device, t.init.CID, command)
+	response, err := readCBORResponse(ctx, t.device, t.init.CID, command, ctaptransport.KeepaliveNotifier(ctx))
 
 	ctxErr := ctx.Err()
 	if ctxErr == nil || !errors.Is(err, ctxErr) {
@@ -142,7 +142,7 @@ func (t *Transport) exchangeCBOR(ctx context.Context, data []byte) (ctaptranspor
 	defer stop()
 
 	if cancelErr := t.Cancel(cancelCtx); cancelErr == nil {
-		_, drainErr := readCBORResponse(cancelCtx, t.device, t.init.CID, command)
+		_, drainErr := readCBORResponse(cancelCtx, t.device, t.init.CID, command, nil)
 
 		_, terminalStatus := errors.AsType[*ctaptransport.CTAPError](drainErr)
 		if drainErr == nil || terminalStatus {

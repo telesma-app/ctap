@@ -504,3 +504,32 @@ func TestCloseUnblocksExchangeAndIsConcurrentSafe(t *testing.T) {
 		t.Fatal("Close did not unblock CBOR")
 	}
 }
+
+func TestCBORReportsKeepaliveStatus(t *testing.T) {
+	transport, controlPoint, subscription, _ := newFakeTransport(t)
+	controlPoint.onWrite = func(value []byte) {
+		if value[0] == byte(MSG) {
+			subscription.values <- []byte{byte(KEEPALIVE), 0, 1, 2}
+
+			subscription.values <- []byte{byte(MSG), 0, 1, 0}
+		}
+	}
+
+	statuses := make(chan ctaptransport.KeepaliveStatus, 1)
+	ctx := ctaptransport.WithKeepaliveHandler(t.Context(), func(status ctaptransport.KeepaliveStatus) {
+		statuses <- status
+	})
+
+	if _, err := transport.CBOR(ctx, []byte{byte(protocol.AuthenticatorGetInfo)}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case status := <-statuses:
+		if status != ctaptransport.KeepaliveUPNeeded {
+			t.Errorf("status = %v, want %v", status, ctaptransport.KeepaliveUPNeeded)
+		}
+	default:
+		t.Error("keepalive status was not reported")
+	}
+}
