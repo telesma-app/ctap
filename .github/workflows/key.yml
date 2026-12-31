@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # Codecov accepts the job's OIDC token in place of a secret.
 
 concurrency:
   group: key-${{ github.ref }}
@@ -110,3 +111,26 @@ jobs:
         run: |
           scripts/coverage-summary.sh "$RUNNER_TEMP/coverage/unit" "$RUNNER_TEMP/coverage/emulator" |
             tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Write coverage profiles
+        run: |
+          go tool covdata textfmt -i="$RUNNER_TEMP/coverage/unit" -o="$RUNNER_TEMP/coverage/unit.out"
+          go tool covdata textfmt -i="$RUNNER_TEMP/coverage/emulator" -o="$RUNNER_TEMP/coverage/emulator.out"
+
+      # The flags keep the two runs apart on Codecov, which merges them into
+      # the project total.
+      - name: Upload unit test coverage
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          use_oidc: true
+          files: ${{ runner.temp }}/coverage/unit.out
+          flags: unit
+          disable_search: true
+
+      - name: Upload emulator coverage
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          use_oidc: true
+          files: ${{ runner.temp }}/coverage/emulator.out
+          flags: emulator
+          disable_search: true

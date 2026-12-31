@@ -112,6 +112,8 @@ waits for the key's PC/SC reader and runs `TestEmulatorPCSC`; that needs
 With `CTAP_COVERDIR` set, the script leaves coverage data for the whole module
 in that directory. `scripts/coverage-summary.sh` merges it with data from the
 unit tests and prints both totals; the job writes that table to its summary.
+The job also uploads both profiles to [Codecov](https://app.codecov.io/gh/telesma-app/ctap)
+under the `unit` and `emulator` flags.
 
 ## Opt-in BLE hardware test
 
