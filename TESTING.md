@@ -76,6 +76,30 @@ This runs the standard linters and `wsl_v5` with its default settings against
 the root module, including tests. Examples are separate modules; run
 `golangci-lint run ./...` from an example directory to lint it.
 
+## Opt-in emulator test
+
+`TestEmulator` in `backend/hid` talks to a virtual
+[RS-Key emulator](https://docs.rskey.dev/emulator/overview.html) key through
+the real hidraw path: USB/IP, enumeration, CTAPHID framing, then registration
+and sign-in without and with a PIN. It is skipped unless `CTAP_EMULATOR_HID`
+names the key's HID node. The test sets a PIN and creates credentials, so point
+it only at a throwaway emulated key, never at a real authenticator.
+
+On Linux, install `rsk-emu`, `jq` and the `usbip` client, load `vhci_hcd`, and
+grant access to the key's hidraw node as described in the emulator's
+[Linux install guide](https://docs.rskey.dev/emulator/install/linux.html). Then
+run:
+
+```sh
+scripts/emulator-test.sh -v
+```
+
+The script starts a fresh key with automatic presence confirmation, waits for
+it, runs the test and stops the key. It keeps the key store under `runs/`,
+which Git ignores. If `usbip` needs non-interactive sudo, set
+`RSK_EMU_START_FLAGS=--sudo-usbip`. The `emulator` job in
+`.github/workflows/go.yml` runs the same script on every push and pull request.
+
 ## Opt-in BLE hardware test
 
 The BLE hardware test is excluded from normal runs. On macOS, grant Bluetooth
