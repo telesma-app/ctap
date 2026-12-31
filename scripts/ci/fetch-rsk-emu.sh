@@ -10,11 +10,13 @@ asset=$1
 output=$2
 release="https://github.com/RS-Key/rsk-emu/releases/download/$RSK_EMU_VERSION"
 
+# Reads the file on stdin: given a name with a backslash, sha256sum escapes it
+# and marks the line with a leading backslash.
 sha256() {
     if command -v sha256sum >/dev/null; then
-        sha256sum "$1" | cut -d ' ' -f 1
+        sha256sum <"$1" | cut -d ' ' -f 1
     else
-        shasum -a 256 "$1" | cut -d ' ' -f 1
+        shasum -a 256 <"$1" | cut -d ' ' -f 1
     fi
 }
 
